@@ -1,0 +1,13 @@
+/target/
+/dist/
+/Cargo.lock
+__pycache__/
+
+*.pdf
+*.log
+*.svg
+!/docs/run_*.svg
+.pi
+Manifest.toml
+
+sysimage
