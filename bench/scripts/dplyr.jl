@@ -1,4 +1,7 @@
-using DataFrames, TableAlgebra
+# Keep stdout reserved for the benchmark driver's results.
+redirect_stdout(stderr) do
+    @time @eval using DataFrames, TableAlgebra
+end
 
 numeric_query = """@dplyr d |>
     filter(Q > 15) |>

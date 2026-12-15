@@ -53,7 +53,7 @@ fn main() -> dplyr::PolarsResult<()> {
 
 ## 运行随文示例
 
-以下命令均从仓库根目录运行。按 [基准环境说明](../bench/README.md#从干净环境复现-verbssvg) 构建原生库并安装 `bench` 的 Julia 依赖。运行 Julia 示例不需要 R；独立的 Rust 示例不需要 Julia 或 R。
+以下命令均从仓库根目录运行。按 [基准环境说明](../bench/README.md#复现) 构建原生库并安装 `bench` 的 Julia 依赖。运行 Julia 示例不需要 R；独立的 Rust 示例不需要 Julia 或 R。
 
 ```sh
 julia --project=bench -L paper/code/stations.jl -e 'display(result)'
@@ -77,11 +77,11 @@ cargo run --profile julia --example station_peaks -- "$out/input.csv" "$out/peak
 
 ### 库存补货模拟
 
-第 5 节使用 [f8e4899 的独立基准](https://github.com/CUG-hydro/dplyr.rs/blob/f8e4899/bench/README.md#蒙特卡洛模拟库存补货策略)，不并入 16 项汇总。模拟函数见 [Julia](../bench/inventory.jl) 和 [R](../bench/inventory.R)。在仓库根目录运行：
+第 5 节使用 [f8e4899 的独立基准](https://github.com/CUG-hydro/dplyr.rs/blob/f8e4899/bench/README.md#蒙特卡洛模拟库存补货策略)，不并入 16 项汇总。模拟函数见 [Julia](../bench/scripts/inventory.jl) 和 [R](../bench/scripts/inventory.R)。在仓库根目录运行：
 
 ```sh
-python3 bench/workflows.py --case inventory --verify-only
-python3 bench/workflows.py --case inventory --reps 5
+python3 bench/scripts/workflows.py --case inventory --verify-only
+python3 bench/scripts/workflows.py --case inventory --reps 5
 ```
 
 第一条命令核对 120 种商品的策略与行序；第二条重新核对并测量首次执行（5 个进程）和稳定执行（同一进程 15 次），两者均取中位数。
@@ -100,21 +100,21 @@ python3 bench/workflows.py --case inventory --reps 5
 使用原复现步骤创建的临时 `DPLYR_BENCH_PROJECT`，按下列命令复测。驱动逐项校验结果，再轮换五种方式的启动次序。`$out/data` 是原步骤准备的示例数据目录。
 
 ```bash
-python3 bench/verbs.py --case all --rows 100000 --reps 3 --warm-reps 21 --dataframes-meta > "$out/figure4-verbs.log"
-python3 bench/workflows.py --case examples --fixtures "$out/data" --reps 5 --dataframes-meta > "$out/figure4-workflows.log"
-python3 bench/workflows.py --case huber --reps 5 --dataframes-meta >> "$out/figure4-workflows.log"
+python3 bench/scripts/verbs.py --case all --rows 100000 --reps 3 --warm-reps 21 --dataframes-meta > "$out/figure4-verbs.log"
+python3 bench/scripts/workflows.py --case examples --fixtures "$out/data" --reps 5 --dataframes-meta > "$out/figure4-workflows.log"
+python3 bench/scripts/workflows.py --case huber --reps 5 --dataframes-meta >> "$out/figure4-workflows.log"
 python3 paper/code/figure4.py "$out/figure4-verbs.log" "$out/figure4-workflows.log" > "$out/queries.csv"
 mkdir -p paper/data
 cp "$out/queries.csv" paper/data/queries.csv
 ```
 
-旧版日志中的 `TableAlgebra.jl` 曾指允许调用 Rust 的路径，不能直接与新版日志混用。只重测部分实现时，给 `bench/verbs.py` 和 `bench/workflows.py` 加 `--engine`（如 `--engine TidyPolars --engine TableAlgebra.jl`；可选 `R dplyr`、`TidierData.jl`、`DataFramesMeta.jl`、`TidyPolars`、`TableAlgebra.jl`），再用 `python3 paper/code/figure4.py --existing paper/data/queries.csv "$out/figure4-verbs.log" "$out/figure4-workflows.log" > "$out/queries.csv"` 合并未重测列。
+旧版日志中的 `TableAlgebra.jl` 曾指允许调用 Rust 的路径，不能直接与新版日志混用。只重测部分实现时，给 `bench/scripts/verbs.py` 和 `bench/scripts/workflows.py` 加 `--engine`（如 `--engine TidyPolars --engine TableAlgebra.jl`；可选 `R dplyr`、`TidierData.jl`、`DataFramesMeta.jl`、`TidyPolars`、`TableAlgebra.jl`），再用 `python3 paper/code/figure4.py --existing paper/data/queries.csv "$out/figure4-verbs.log" "$out/figure4-workflows.log" > "$out/queries.csv"` 合并未重测列。
 
-在仓库根目录运行 `Rscript --vanilla bench/plot_verbs.R` 从 `paper/data/queries.csv` 重绘图 4；加 `--figures` 生成含 dplyr-rs 的六方扩展图。上述命令在临时目录生成原始日志，并转换为 `paper/data/queries.csv`；正文和附录也读取同一份数据。图 2、图 6 等独立实验不随图 4 更新。
+在仓库根目录运行 `Rscript --vanilla bench/Figures/plot_verbs.R` 从 `paper/data/queries.csv` 重绘图 4；加 `--figures` 生成含 dplyr-rs 的六方扩展图。上述命令在临时目录生成原始日志，并转换为 `paper/data/queries.csv`；正文和附录也读取同一份数据。图 2、图 6 等独立实验不随图 4 更新。
 
 ### 含独立 Rust 路径的扩展图
 
-`Rscript --vanilla bench/plot_verbs.R --figures` 读取[已归档的 Rust 样本](results/queries_rs.csv)，输出 `paper/Figures/figures-queries.svg`，无需重新计时。复测沿用前述 16 项输入和采样次数，单线程逐项与 R dplyr 核对。Rust 可执行文件预先构建，构建时间不计入首次查询。
+`Rscript --vanilla bench/Figures/plot_verbs.R --figures` 读取[已归档的 Rust 样本](results/queries_rs.csv)，输出 `paper/Figures/figures-queries.svg`，无需重新计时。复测沿用前述 16 项输入和采样次数，单线程逐项与 R dplyr 核对。Rust 可执行文件预先构建，构建时间不计入首次查询。
 
 ```bash
 out=$(mktemp -d)
@@ -122,7 +122,7 @@ cargo build --profile julia --example paper_queries
 target_dir=$(cargo metadata --no-deps --format-version=1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 python3 -B paper/code/dplyr_rs.py --queries-only "$target_dir/julia/examples/paper_queries" "$out/rust"
 cp "$out/rust/queries_rs.csv" paper/results/queries_rs.csv
-Rscript --vanilla bench/plot_verbs.R --figures
+Rscript --vanilla bench/Figures/plot_verbs.R --figures
 ```
 
 主基准使用各项时间比的几何平均，不能将补充实验并入 16 项总体加速比。`references.bib` 是参考文献库。使用 Typst 0.15.1 编译，中文字体为宋体和苹方：

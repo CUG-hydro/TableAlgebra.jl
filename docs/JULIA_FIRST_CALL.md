@@ -99,11 +99,11 @@ precompile(arrange_builtin, (Vector{K},))
 
 ```bash
 for verb in mutate arrange; do
-    python3 bench/verbs.py --engine TableAlgebra.jl --case "$verb" \
+    python3 bench/scripts/verbs.py --engine TableAlgebra.jl --case "$verb" \
         --rows 100000 --reps 3 --warm-reps 21
 done
 ```
 
-做前后对照时，固定[查询及输入生成方式](../bench/verbs.py)，只切换 Julia 项目。本文对照仅包含取列函数及两个调用点、`arrange_builtin` 预编译这一行的差异。两项查询均与 R 的 10 万行结果一致，相关测试 423 项通过。稳定耗时随批次有波动，不把单轮差值解释为算法加速。
+做前后对照时，固定[查询及输入生成方式](../bench/scripts/verbs.py)，只切换 Julia 项目。本文对照仅包含取列函数及两个调用点、`arrange_builtin` 预编译这一行的差异。两项查询均与 R 的 10 万行结果一致，相关测试 423 项通过。稳定耗时随批次有波动，不把单轮差值解释为算法加速。
 
 诊断时可用 `--trace-compile-timing` 配合 `--trace-compile=文件名` 查看新编译的方法，并用 `@timed` 的 `compile_time` 交叉核对。`arrange` 正是一个反例：整条查询的追踪文件里没有明显的新方法记录，分段计时却仍能测到 JIT。**先核对结果，再比较整条查询；分段计时用于解释差异，不替代用户实际等待的时间。**

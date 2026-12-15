@@ -213,7 +213,7 @@ $ b_j = ceil(log_2 (u_j - l_j + 1)), quad c_0 = 0, quad c_j = 2^(b_j) c_(j-1) + 
 ```sh
 julia --project=bench -L paper/code/stations.jl -e 'display(result)'
 julia --project=bench paper/code/check_results.jl
-python3 bench/workflows.py --case inventory --reps 5
+python3 bench/scripts/workflows.py --case inventory --reps 5
 typst compile paper/Paper.typ
 ```
 ]

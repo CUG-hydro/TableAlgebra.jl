@@ -16,7 +16,7 @@ from time import perf_counter
 
 HERE = Path(__file__).resolve().parent
 ENV = dict(os.environ, JULIA_NUM_THREADS="1", POLARS_MAX_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
-PROJECT = os.environ.get("DPLYR_BENCH_PROJECT", HERE)
+PROJECT = os.environ.get("DPLYR_BENCH_PROJECT", HERE.parent)
 JULIA = ["julia", "--startup-file=no", "--threads=1", f"--project={PROJECT}"]
 ENGINES = {
     "R dplyr": ["Rscript", "--vanilla", HERE / "dplyr.R"],

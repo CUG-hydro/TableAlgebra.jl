@@ -1,4 +1,4 @@
-# Run from the repository root: Rscript bench/plot_verbs.R [--figures]
+# Run from the repository root: Rscript bench/Figures/plot_verbs.R [--figures]
 library(ggplot2)
 library(xml2)
 

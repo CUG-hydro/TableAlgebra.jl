@@ -1,4 +1,4 @@
-# julia --project=julia bench/string_keys.jl ordered|shuffled|high [--once]
+# julia --project=bench bench/scripts/string_keys.jl ordered|shuffled|high [--once]
 using DataFrames, TableAlgebra, Random, Statistics
 
 stats(d) = @dplyr d |>

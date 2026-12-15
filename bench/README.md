@@ -10,8 +10,8 @@
 脚本按固定提交下载航班数据，可传 `--fixtures <目录>` 复用原始 CSV：
 
 ```sh
-python3 bench/workflows.py --flight-copies 1 3 9 --reps 7
-python3 bench/workflows.py --case mutate --reps 7
+python3 bench/scripts/workflows.py --flight-copies 1 3 9 --reps 7
+python3 bench/scripts/workflows.py --case mutate --reps 7
 ```
 
 规模对照将原始行完整重复至 336,776、1,010,328 和 3,030,984 行，保留约 21% 的筛选比例和 35 个输出组；重复数据不代表新增真实航班。`mutate` 工作流在三种实现中均调用自定义函数：`center` 对组内延误去均值，`square` 计算离差平方，最后汇总各组的平均平方离差。
@@ -53,7 +53,7 @@ python3 bench/workflows.py --case mutate --reps 7
 Julia 函数接收 `AbstractVector{Float64}`，同时支持普通向量和列视图；实际调用仍按具体类型特化。累加器由 `0.0` 推断为 `Float64`，循环不创建残差、权重或加权项向量。`eachindex` 先检查索引兼容，再用 `@inbounds` 省掉循环内的重复检查。
 
 ```sh
-python3 bench/workflows.py --case huber --reps 5
+python3 bench/scripts/workflows.py --case huber --reps 5
 ```
 
 Apple M5 Max，单线程。三方的 1,000 个斜率和门店顺序一致（数值相对容差 `1e-13`）。首次为 5 个新进程的中位数，稳定为同进程 41 次的中位数。`@inferred` 确认普通向量和间接索引视图均返回 `Float64`；两者在小样例上预热后单次拟合均为 0 字节堆分配，不含分组和构表。
@@ -76,7 +76,7 @@ inventory_table(@dplyr demand_data |> group_by(sku) |>
 ```
 
 ```sh
-python3 bench/workflows.py --case inventory --reps 5
+python3 bench/scripts/workflows.py --case inventory --reps 5
 ```
 
 三方先核对手算案例，再逐行核对补货点、订货量、缺货率和总成本。生成、加载需求数据不计时，路径重排、分组、模拟和结果构表均计入。默认生成 `demand.bin`；若提供 `--fixtures`，其中每个需求以一个无符号字节存储，依次按商品、路径、日期排列（日期变化最快）。
@@ -113,7 +113,7 @@ dplyr.jl 首次比向量化 R 少用约 1.36 秒；稳定时两种 Julia 实现�
 
 TidyPolars 路径首次有 3/5 项快于 R，TableAlgebra.jl 路径有 4/5 项；两者首次均有 5/5 项快于 TidierData。稳定执行时，TidyPolars 路径有 5/5 项快于 R、4/5 项快于 TidierData，TableAlgebra.jl 路径同样为 5/5 和 4/5 项。TableAlgebra.jl 路径让多个汇总列共用一份分组行号，筛选后再排序。物种统计和飓风统计的首次耗时分别为 7.242 和 8.050 ms，比 TidyPolars 路径分别快 2.686 和 2.047 ms。TidierData.jl、TidyPolars 和 TableAlgebra.jl 在 Huber 的稳定耗时分别为 7.061、7.234 和 7.301 ms，相差不超过 0.25 ms，不据此判定快慢。
 
-**中间表复制。** 在无元数据、由普通数值或字符串向量组成的未分组表上，连续的静态 `rename` 和 `select` 之间若只有内置的列与常量比较，中间步骤可借用列，最后一步再复制结果。单独调用仍返回独立列。自定义选择器、重绑定的比较运算符和分组表沿用原路径。用 `python3 bench/workflows.py --case strong_winds --reps 5` 可单独复测。
+**中间表复制。** 在无元数据、由普通数值或字符串向量组成的未分组表上，连续的静态 `rename` 和 `select` 之间若只有内置的列与常量比较，中间步骤可借用列，最后一步再复制结果。单独调用仍返回独立列。自定义选择器、重绑定的比较运算符和分组表沿用原路径。用 `python3 bench/scripts/workflows.py --case strong_winds --reps 5` 可单独复测。
 
 **稳定执行与 `e3f4059` 的配对复测（不入图）。** 对紧邻 `group_by` 的直接标量函数调用，复用刚建立的分组。Huber 回归从 **8.116 降至 6.975 ms**，每次分配从 12.64 降至 6.41 MB。10 万行整数 `summarize` 在求和时同步检查精度，从 **20.56 降至 9.22 µs**。两项均为单线程、7 对新进程，每进程 13 批，每批分别执行 5 次和 500 次；先取各进程单次均摊耗时的中位数，再取进程间中位数。相同测法下 TidierData.jl 分别为 7.024 ms 和 11.36 µs。Huber 与 TidierData.jl 的差距不足 1%，不据此判定快慢。
 
@@ -125,7 +125,7 @@ TidyPolars 路径首次有 3/5 项快于 R，TableAlgebra.jl 路径有 4/5 项�
 
 年度峰值需要连接原表，Huber 回归调用 Julia 自定义函数，两者均未走新增的汇总后处理路径。年度峰值首次 16.091 → 16.414 ms，稳定 0.182 → 0.180 ms。Huber 首批 5 对首次 94.430 → 109.726 ms，追加 7 对后方向反转；合计 12 对中位数 101.688 → 100.683 ms，未见一致提速。上述数据仅说明该轮结果的波动，不计入本次图表。
 
-真实数据案例用 `python3 bench/workflows.py --case examples --reps 5` 复测，模拟回归将 `examples` 替换为 `huber`；只核对结果用 `--verify-only`。对照旧版时可给单项查询加 `--baseline-project <旧版 bench 环境>`，旧版也须先通过相同的结果校验。
+真实数据案例用 `python3 bench/scripts/workflows.py --case examples --reps 5` 复测，模拟回归将 `examples` 替换为 `huber`；只核对结果用 `--verify-only`。对照旧版时可给单项查询加 `--baseline-project <旧版 bench 环境>`，旧版也须先通过相同的结果校验。
 
 ## 航班大表回归
 
@@ -159,7 +159,7 @@ TidyPolars 路径首次有 3/5 项快于 R，TableAlgebra.jl 路径有 4/5 项�
 
 ## PBC 随访：采用方案复测
 
-复用上述 PBC 输入：1,945 次访视、418 位患者；保留 837 次访视，汇总为 8 行。先与 R 和 TidierData.jl 逐行核对，再在相同输入、锁定依赖和原生库下用 `bench/workflows.py --case pbc --baseline-project <基线项目目录>` 对测 `f862c36`。单线程；各格为首次 ms／稳定 ms／进程峰值 RSS MiB，首次与 RSS 取新进程中位数，稳定取同进程 41 次中位数。
+复用上述 PBC 输入：1,945 次访视、418 位患者；保留 837 次访视，汇总为 8 行。先与 R 和 TidierData.jl 逐行核对，再在相同输入、锁定依赖和原生库下用 `bench/scripts/workflows.py --case pbc --baseline-project <基线项目目录>` 对测 `f862c36`。单线程；各格为首次 ms／稳定 ms／进程峰值 RSS MiB，首次与 RSS 取新进程中位数，稳定取同进程 41 次中位数。
 
 | 查询 | R dplyr | TidierData.jl | dplyr.jl（采用方案） | dplyr.jl（`f862c36`） |
 |---|---:|---:|---:|---:|
@@ -175,9 +175,9 @@ TidyPolars 路径首次有 3/5 项快于 R，TableAlgebra.jl 路径有 4/5 项�
 
 虚线左侧为 11 项单动词，右侧为[五项工作流](#组合查询文档案例与-huber-回归)。图中 16 项均按原输入和计时口径在本轮复测。输入规模不同，不宜横向比较不同任务的耗时。红框对 TidyPolars 与 TableAlgebra.jl 两条路径使用相同标准：首次耗时至少为 R dplyr 的 10 倍，或稳定耗时高于 R dplyr、TidierData.jl 与 DataFramesMeta.jl 三者中最快者。
 
-[Full-size chart](../paper/Figures/Figure2_TableAlgebra_speedup.svg) · [Plot script](plot_verbs.R) (`Rscript bench/plot_verbs.R` from the repository root)
+[Full-size chart](../paper/Figures/Figure2_TableAlgebra_speedup.svg) · [Plot script](Figures/plot_verbs.R) (`Rscript bench/Figures/plot_verbs.R` from the repository root)
 
-`python3 bench/verbs.py --case <动词> --rows 100000 --reps 3 --warm-reps 21`。Apple M5 Max，单线程，R 4.6.2 / dplyr 1.2.1，Julia 1.13.4 / DataFrames 1.8.3 / TidierData 0.17.2。各格依次为首次执行 ms／稳定执行 ms／新进程峰值 MiB。首次取 3 个新进程的中位数，包含解析、宏展开、首次 JIT 和结果构造，不含包加载和输入准备；稳定取同一进程 21 次单次查询的中位数。
+`python3 bench/scripts/verbs.py --case <动词> --rows 100000 --reps 3 --warm-reps 21`。Apple M5 Max，单线程，R 4.6.2 / dplyr 1.2.1，Julia 1.13.4 / DataFrames 1.8.3 / TidierData 0.17.2。各格依次为首次执行 ms／稳定执行 ms／新进程峰值 MiB。首次取 3 个新进程的中位数，包含解析、宏展开、首次 JIT 和结果构造，不含包加载和输入准备；稳定取同一进程 21 次单次查询的中位数。
 
 | 查询 | R dplyr | TidierData.jl | TidyPolars | TableAlgebra.jl |
 |---|---:|---:|---:|---:|
@@ -215,7 +215,7 @@ TidyPolars 路径首次有 3/5 项快于 R，TableAlgebra.jl 路径有 4/5 项�
 | `arrange_mixed`：整数升序、整数降序、字符串升序 | 6.181 / 2.852 | 1162.605 / 16.785 | 15.595 / 2.459 |
 | `relocate_after`：两列移至指定列之后 | 3.410 / 0.303 | 449.955 / 0.186 | 6.282 / 0.102 |
 
-同机复测改动前版本（`734ab48`），这三条查询的首次中位数分别为 17.368、184.836、52.908 ms；三个基础案例分别为 66.551、180.667、44.424 ms。改动前，基础与带锚点 `relocate` 的稳定耗时分别为 0.144、0.134 ms；本次复测为 0.100、0.102 ms。复测命令如 `python3 bench/verbs.py --case arrange_mixed --rows 100000 --reps 3 --warm-reps 21`。
+同机复测改动前版本（`734ab48`），这三条查询的首次中位数分别为 17.368、184.836、52.908 ms；三个基础案例分别为 66.551、180.667、44.424 ms。改动前，基础与带锚点 `relocate` 的稳定耗时分别为 0.144、0.134 ms；本次复测为 0.100、0.102 ms。复测命令如 `python3 bench/scripts/verbs.py --case arrange_mixed --rows 100000 --reps 3 --warm-reps 21`。
 
 ## 复杂查询：10 万行，首次与稳定执行
 
@@ -232,7 +232,7 @@ TidyPolars 路径首次有 3/5 项快于 R，TableAlgebra.jl 路径有 4/5 项�
 
 另用纯 Julia 路径交替复测上述两个分组案例，各取 3 个新进程并核对全部结果。仅缓存通用的分组视图与变换准备入口后，`mutate_grouped` 首次由 41.923 降至 37.729 ms，`mutate_mixed` 由 34.003 降至 30.450 ms；稳定耗时分别为 4.929 → 5.340 ms、2.838 → 2.692 ms，未见一致改善。这组实验只比较缓存前后，不替代上表的跨实现对照。
 
-复测：`python3 bench/verbs.py --case mutate_nested --reps 3 --warm-reps 21`，替换 `--case` 即可复现其余三项。
+复测：`python3 bench/scripts/verbs.py --case mutate_nested --reps 3 --warm-reps 21`，替换 `--case` 即可复现其余三项。
 
 ## 三方对照：数值键，筛选后分组求均值和计数
 
@@ -284,7 +284,7 @@ TidyPolars 路径首次有 3/5 项快于 R，TableAlgebra.jl 路径有 4/5 项�
 
 ```sh
 for f in n sum mean minimum maximum grouped; do
-  POLARS_MAX_THREADS=1 julia --startup-file=no --threads=1 --project=julia bench/kernels.jl "$f"
+  POLARS_MAX_THREADS=1 julia --startup-file=no --threads=1 --project=bench bench/scripts/kernels.jl "$f"
 done
 ```
 
@@ -313,7 +313,7 @@ Apple M5 Max，Julia 1.13.4，Polars 单线程。新旧版交替测试 5 轮，�
 
 ```sh
 for layout in ordered shuffled high; do
-  POLARS_MAX_THREADS=1 julia --startup-file=no --threads=1 --project=julia bench/string_keys.jl "$layout"
+  POLARS_MAX_THREADS=1 julia --startup-file=no --threads=1 --project=bench bench/scripts/string_keys.jl "$layout"
 done
 ```
 
@@ -336,9 +336,9 @@ Apple M5 Max，单线程，100 万行、200 组，7 次中位数。R 4.6.2（dpl
 
 ### 从干净环境复现 `paper/Figures/Figure2_TableAlgebra_speedup.svg`
 
-从**包含本图和对应脚本的仓库根目录**运行以下 Bash 命令。图左是 11 项合成数据单动词，图右是 5 项工作流：4 项真实数据案例和 1 项模拟数据 Huber 回归。`bench/run.py` 不是本图的入口。
+从**包含本图和对应脚本的仓库根目录**运行以下 Bash 命令。图左是 11 项合成数据单动词，图右是 5 项工作流：4 项真实数据案例和 1 项模拟数据 Huber 回归。`bench/scripts/run.py` 不是本图的入口。
 
-**1. 准备环境。** macOS 或 Linux，`PATH` 中需有 `cargo`、`rustc`、`julia`、`Rscript`、`python3`（Python 只用标准库）。参照环境为 Apple M5 Max、Julia 1.13.4、DataFrames 1.8.3、TidierData 0.17.2、DataFramesMeta 0.15.7、R dplyr 1.2.1。不要使用自定义 Julia 系统镜像，不要更新 `bench/Manifest.toml`。在空闲机器上顺序运行；驱动已将 Julia、Polars 和 BLAS 等限制为单线程。
+**1. 准备环境。** 将 [dplyr.rs](https://github.com/CUG-hydro/dplyr.rs) 检出到本仓库旁的 `../dplyr.rs`，供 `bench/Project.toml` 加载 TidyPolars。macOS 或 Linux 上需有 `cargo`、`rustc`、`julia`、`Rscript`、`python3`（Python 只用标准库）。参照环境为 Apple M5 Max、Julia 1.13.4、DataFrames 1.8.3、TidierData 0.17.2、DataFramesMeta 0.15.7、R dplyr 1.2.1。若本地 `bench/Manifest.toml` 仍指向拆仓前的 `../julia`，先将它移出 `bench/`，再按下列命令生成新的清单。不要使用自定义 Julia 系统镜像；在空闲机器上顺序运行，驱动已将 Julia、Polars 和 BLAS 等限制为单线程。
 
 ```bash
 set -euo pipefail
@@ -347,33 +347,27 @@ out=$(mktemp -d); echo "基准输出：$out"
 # 空 R 库可先执行（需要联网及可写的 R 包库）：
 # Rscript --vanilla -e 'options(repos=c(CRAN="https://cloud.r-project.org")); install.packages(c("remotes","ggplot2","scales","xml2","svglite")); remotes::install_version("dplyr", "1.2.1", upgrade="never")'
 Rscript --vanilla -e 'for (p in c("dplyr","ggplot2","scales","xml2","svglite")) print(packageVersion(p)); stopifnot(packageVersion("dplyr") == "1.2.1")'
-unset DPLYR_JL_LIBRARY  # 避免误用其他检出的原生库
-julia TidyPolars/deps/compile.jl
-# 单独解析本地包的依赖，不改 bench/Manifest.toml。
-export DPLYR_BENCH_PROJECT="$out/project"
+unset DPLYR_BENCH_PROJECT DPLYR_JL_LIBRARY  # 使用本仓库的 bench 环境及相邻检出的原生库
+julia ../dplyr.rs/TidyPolars/deps/compile.jl
 export VECLIB_MAXIMUM_THREADS=1 JULIA_IMAGE_THREADS=1
-julia --startup-file=no --project="$DPLYR_BENCH_PROJECT" -e '
+julia --startup-file=no --project=bench -e '
     using Pkg
-    Pkg.develop(path="julia")
-    Pkg.develop(path="TidyPolars")
-    Pkg.add([PackageSpec(name="DataFrames", version="1.8.3"),
-             PackageSpec(name="TidierData", version="0.17.2"),
-             PackageSpec(name="DataFramesMeta", version="0.15.7")])
+    Pkg.instantiate()
     using TableAlgebra, TidyPolars
-    @assert realpath(pathof(TableAlgebra)) == realpath("julia/src/TableAlgebra.jl")
-    @assert realpath(pathof(TidyPolars)) == realpath("TidyPolars/src/TidyPolars.jl")'
+    @assert realpath(pathof(TableAlgebra)) == realpath("src/TableAlgebra.jl")
+    @assert realpath(pathof(TidyPolars)) == realpath("../dplyr.rs/TidyPolars/src/TidyPolars.jl")'
 { git rev-parse HEAD; git status --short; uname -sm; julia --version; Rscript --version; rustc --version; python3 --version; } > "$out/environment.txt" 2>&1
 ```
 
-**2. 先验结果，再测图右。** 前四项输入取自 `dplyr::starwars`（87 行）和 `dplyr::storms`（20,778 行），第五项由驱动生成 365,000 行模拟门店数据，无需下载航班数据。五种方式使用同一份 CSV；查询定义分别在 `workflows.R` 和 `workflows.jl`。首次为 5 个新进程的查询耗时中位数，稳定为同一进程 41 次的中位数；不含读表和包加载。
+**2. 先验结果，再测图右。** 前四项输入取自 `dplyr::starwars`（87 行）和 `dplyr::storms`（20,778 行），第五项由驱动生成 365,000 行模拟门店数据，无需下载航班数据。五种方式使用同一份 CSV；查询定义分别在 `scripts/workflows.R` 和 `scripts/workflows.jl`。首次为 5 个新进程的查询耗时中位数，稳定为同一进程 41 次的中位数；不含读表和包加载。
 
 ```bash
 mkdir "$out/data"
-Rscript --vanilla bench/workflows.R prepare_examples "$out/data"
-python3 bench/workflows.py --fixtures "$out/data" --case examples --verify-only
-python3 bench/workflows.py --fixtures "$out/data" --case examples --reps 5 --dataframes-meta > "$out/figure4-workflows.log"
-python3 bench/workflows.py --case huber --verify-only
-python3 bench/workflows.py --case huber --reps 5 --dataframes-meta >> "$out/figure4-workflows.log"
+Rscript --vanilla bench/scripts/workflows.R prepare_examples "$out/data"
+python3 bench/scripts/workflows.py --fixtures "$out/data" --case examples --verify-only
+python3 bench/scripts/workflows.py --fixtures "$out/data" --case examples --reps 5 --dataframes-meta > "$out/figure4-workflows.log"
+python3 bench/scripts/workflows.py --case huber --verify-only
+python3 bench/scripts/workflows.py --case huber --reps 5 --dataframes-meta >> "$out/figure4-workflows.log"
 ```
 
 应依次得到 `species: 9`、`hurricanes: 140`、`annual_peaks: 57`、`strong_winds: 5246` 行；Huber 回归返回 `huber: 1000` 行。各查询的列名、行序、缺失值和数值与 R 对齐。校验失败先排查，不用该轮耗时。要测单项，将 `examples` 换成案例名。
@@ -381,57 +375,37 @@ python3 bench/workflows.py --case huber --reps 5 --dataframes-meta >> "$out/figu
 航班回归和 PBC 独立验收单列，不计入图右。航班沿用 `--case holdout` 参数；使用已有 `flights.csv` 时，将 `--fixtures` 指向其目录，否则由驱动准备固定版本的 `nycflights13` 数据。PBC 数据来自 R 的 `survival` 包，无需下载航班数据。
 
 ```bash
-python3 bench/workflows.py --case holdout --fixtures "$out/data" --reps 5  # 该目录须已有 flights.csv
-python3 bench/workflows.py --case pbc --reps 5
+python3 bench/scripts/workflows.py --case holdout --fixtures "$out/data" --reps 5  # 该目录须已有 flights.csv
+python3 bench/scripts/workflows.py --case pbc --reps 5
 ```
 
 **3. 复测图左（只测新案例可跳过）。** 固定种子、10 万行，每项先校验再取 3 次首次与 21 次稳定执行的中位数。不要用 `--case all` 代替下列清单，它还会运行图外案例。
 
 ```bash
 for verb in mutate across select summarize rename arrange relocate count group_by left_join bind_rows; do
-  python3 bench/verbs.py --case "$verb" --rows 100000 --reps 3 --warm-reps 21 --dataframes-meta
+  python3 bench/scripts/verbs.py --case "$verb" --rows 100000 --reps 3 --warm-reps 21 --dataframes-meta
 done | tee "$out/figure4-verbs.log"
 ```
 
-**4. 与历史版本对照（可选）。** 下例取 `ed52e9c`，不是上表的工作树快照；沿用当前驱动、Julia 依赖和输入。步骤布局已改变，历史源码必须与其原生库配套，不能复用第 1 步构建的库。
+**4. 与历史版本对照（可选）。** `bench/scripts/workflows.py --baseline-project <环境目录>` 仅接受能加载独立 TidyPolars 包的历史环境；历史源码必须与其原生库配套。更早的 [ed52e9c](https://github.com/CUG-hydro/dplyr.rs/tree/ed52e9c) 尚未拆分原生后端，应使用该版本自带的驱动。
 
-```bash
-ref="$out/reference"; mkdir -p "$ref"
-git archive ed52e9c | tar -x -C "$ref"
-cp bench/{Project,Manifest}.toml "$ref/bench/"  # Manifest 以 ../julia 定位待测包
-julia "$ref/julia/deps/compile.jl"
-for case in hurricanes annual_peaks; do
-  python3 bench/workflows.py --case "$case" --fixtures "$out/data" --reps 5 \
-    --baseline-project "$ref/bench"
-done | tee "$out/baseline.log"
-```
-
-**5. 更新图。** 先用 `python3 paper/code/figure4.py "$out/figure4-verbs.log" "$out/figure4-workflows.log" > "$out/queries.csv"` 汇总日志，再复制为 `paper/data/queries.csv`。只重测部分实现时，在第 2、3 步加 `--engine`（如 `--engine TidyPolars --engine TableAlgebra.jl`；可选 `R dplyr`、`TidierData.jl`、`DataFramesMeta.jl`、`TidyPolars`、`TableAlgebra.jl`），并给上一条命令加 `--existing paper/data/queries.csv` 合并旧列。`Rscript --vanilla bench/plot_verbs.R` 从该 CSV 生成 `paper/Figures/Figure2_TableAlgebra_speedup.svg`，**不会运行基准**。检查图中 11＋5 项、两个面板、五个图例和 160 个数据点，再运行 `git diff --check`。复现要求语义和计时边界一致，不要求毫秒数完全相同。
+**5. 更新图。** 先用 `python3 paper/code/figure4.py "$out/figure4-verbs.log" "$out/figure4-workflows.log" > "$out/queries.csv"` 汇总日志，再复制为 `paper/data/queries.csv`。只重测部分实现时，在第 2、3 步加 `--engine`（如 `--engine TidyPolars --engine TableAlgebra.jl`；可选 `R dplyr`、`TidierData.jl`、`DataFramesMeta.jl`、`TidyPolars`、`TableAlgebra.jl`），并给上一条命令加 `--existing paper/data/queries.csv` 合并旧列。`Rscript --vanilla bench/Figures/plot_verbs.R` 从该 CSV 生成 `paper/Figures/Figure2_TableAlgebra_speedup.svg`，**不会运行基准**。检查图中 11＋5 项、两个面板、五个图例和 160 个数据点，再运行 `git diff --check`。复现要求语义和计时边界一致，不要求毫秒数完全相同。
 
 ### 其他基准：数值、字符串与系统镜像
 
 完成上述环境准备后运行：
 
 ```sh
-python3 bench/run.py --rows 1000000 --reps 7
+python3 bench/scripts/run.py --rows 1000000 --reps 7
 for layout in ordered shuffled high; do
-  python3 bench/run.py --keys "$layout" --rows 1000000 --reps 7
+  python3 bench/scripts/run.py --keys "$layout" --rows 1000000 --reps 7
 done
 ```
 
-可选：预先生成包含 DataFrames 和 dplyr 的本机系统镜像，再把镜像版加入同一轮对照（下例为 macOS，Linux 后缀为 `.so`）：
-
-```sh
-julia --project=julia -e 'using Pkg; Pkg.instantiate()'
-julia --project=bench/sysimage -e 'using Pkg; Pkg.instantiate()'
-julia --project=bench/sysimage bench/sysimage/build.jl
-python3 bench/run.py --sysimage dist/dplyr-small.dylib
-```
-
-日常脚本用 `julia -J dist/dplyr-small.dylib --project=bench analysis.jl`。镜像约 264 MiB，构建和预编译成本前移到部署阶段；更换 Julia 版本、包版本或 CPU 目标需重建。镜像用独立的字符串分组样例预热，不包含基准脚本或测试数据，也不替代 Rust 动态库。
+可选：若已有与本机 Julia、CPU 和 `bench` 依赖版本匹配的系统镜像，用 `python3 bench/scripts/run.py --sysimage /path/to/image.dylib` 将其加入对照（Linux 后缀为 `.so`）。本仓库不提供镜像构建脚本。
 
 - **首次运行**：每轮启动新进程，包含语言启动、加载包、脚本首次编译、读取输入及执行一次查询。依赖已安装，Julia 包已预编译；由于先做正确性对照，磁盘缓存通常已热，不代表下载安装后第一次打开镜像的耗时。各实现轮换测试顺序。
-- **表中的首次查询**：包已加载、输入表已建好，从解析查询代码到结果表构造完成，计入宏展开和首次 JIT；与[用户首次执行](../AGENTS.md#用户体验的性能口径)一致。历史的函数调用对照不计解析和宏展开。
+- **表中的首次查询**：包已加载、输入表已建好，从解析查询代码到结果表构造完成，计入宏展开和首次 JIT；与用户首次执行的口径一致。历史的函数调用对照不计解析和宏展开。
 - **稳定运行**：在**同一进程、同一份内存表**上，预热一次后重复调用同一查询。包含构造结果表，不含进程启动、读表、网络。衡量常驻服务中的单请求计算，不代表并发吞吐。
 - **内存**：记录每次首次运行的进程峰值 RSS，中位数包含语言运行时、输入和中间结果，不等于仅算子的分配量。
 - **数据与核对**：数值基准读两列 `Float64`，每 17 行有一个 `NaN`。字符串基准读同一份 `Int32` 组号，三版均还原为普通字符串列而非分类列，另一列为行号模 13 的整数。输入构造计入端到端，不计入查询。对 100 行和全量输入检查列名、分组、计数及汇总值。dplyr.jl 还要求与 R 的行序一致；TidierData 的乱序字符串组按键核对，不在查询中额外排序。
