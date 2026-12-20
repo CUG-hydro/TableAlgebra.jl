@@ -415,4 +415,4 @@ function expand_query(df, block; native)
 end
 
 include("summary.jl")
-include("dense_groups.jl")
+include("grouped.jl")

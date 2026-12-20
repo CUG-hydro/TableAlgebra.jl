@@ -45,11 +45,11 @@ end
 
 @testset "Integer reduction exactness guard" begin
     # 4 | 3 exceeds 5 even though both inputs are valid.
-    @test TableAlgebra.integer_reduction(Int64[4, -3], UInt32(14), Int64(5)) === 0.5
+    @test TableAlgebra.reduce_int64_column(Int64[4, -3], UInt32(14), Int64(5)) === 0.5
     for n in (1, 31, 256, 1001)
         bound = (Int64(1) << 53) ÷ n
         x = fill(-bound, n)
-        total(v) = TableAlgebra.integer_reduction(v, UInt32(14), bound)
+        total(v) = TableAlgebra.reduce_int64_column(v, UInt32(14), bound)
         @test total(x) === Float64(-bound * n) / n
         @test total(view(x, n:-1:1)) === total(x)
         for outside in (bound + 1, -bound - 1, typemin(Int64), typemax(Int64))
@@ -160,7 +160,7 @@ end
 
     # The span itself may exceed Int64. Neither sparse nor nullable data use dense slots.
     sparse = DataFrame(k=[hi, typemin(Int64)], x=[3, 2])
-    @test isnothing(TableAlgebra.dense_reduction(sparse, p..., nothing))
+    @test isnothing(TableAlgebra.reduce_dense_groups(sparse, p..., nothing))
     @test isnothing(TableAlgebra.dense_bounds([hi, typemin(Int64), hi]))
     @test TableAlgebra.run_julia(sparse, p...) == DataFrame(k=sort(sparse.k), s=[2, 3])
     @test (@dplyr julia_only=true sparse |> group_by(k) |> summarise(s=sum(x))).s == [2, 3]
@@ -173,14 +173,15 @@ end
     hi = typemax(Int64)
     d = DataFrame(k=[2, 0, 2, 2], x=[hi, 4, 1, -1])
     p = TableAlgebra.plan(:(group_by(k); summarise(rows=n(), m=mean(x), s=sum(x))))
-    out = TableAlgebra.dense_reduction(d, p..., nothing)
+    @test TableAlgebra.shared_accumulator(p.steps) == last(p.steps)  # sum(x) serves both sum and mean.
+    out = TableAlgebra.reduce_dense_groups(d, p..., nothing)
     @test out == DataFrame(k=[0, 2], rows=UInt32[1, 3], m=[4., Float64(hi) / 3], s=[4, hi])
     @test eltype.(eachcol(out)) == [Int64, UInt32, Float64, Int64]
-    @test_throws OverflowError TableAlgebra.dense_reduction(d, p..., d.x .> 0)
-    @test TableAlgebra.dense_reduction(d, p..., falses(4)) == out[1:0, :]
+    @test_throws OverflowError TableAlgebra.reduce_dense_groups(d, p..., d.x .> 0)
+    @test TableAlgebra.reduce_dense_groups(d, p..., falses(4)) == out[1:0, :]
 
     extrema = TableAlgebra.plan(:(group_by(k); summarise(low=minimum(x), rows=n())))
-    @test TableAlgebra.dense_reduction(d, extrema..., nothing) ==
+    @test TableAlgebra.reduce_dense_groups(d, extrema..., nothing) ==
         DataFrame(k=[0, 2], low=[4., -1.], rows=UInt32[1, 3])
 
     # The sum may exceed Int64 when only the mean and count are requested.
@@ -190,8 +191,19 @@ end
     for query in (:(group_by(k); summarise(m=mean(x), s=sum(k))),
                   :(group_by(k); summarise(m=mean(x), s=maximum(x))),
                   :(group_by(k, x); summarise(rows=n())))
-        @test isnothing(TableAlgebra.dense_reduction(d, TableAlgebra.plan(query)..., nothing))
+        @test isnothing(TableAlgebra.reduce_dense_groups(d, TableAlgebra.plan(query)..., nothing))
     end
+end
+
+@testset "Dense keys with independent reductions" begin
+    d = DataFrame(site=[2, 1, 2, 1, 3], Q=[40, 10, 20, 30, 15])
+    p = TableAlgebra.plan(:(group_by(site); summarise(total=sum(Q), avg=mean(Q), peak=maximum(Q))))
+
+    # Sum and maximum cannot share an accumulator, but can share the same row partition.
+    @test isnothing(TableAlgebra.shared_accumulator(p.steps))
+    @test TableAlgebra.partition_rows(d, [:site]; sort=true) == ([2, 4, 1, 3, 5], [1:2, 3:4, 5:5])
+    expected = DataFrame(site=[1, 2, 3], total=[40, 60, 15], avg=[20., 30., 15.], peak=[30., 40., 15.])
+    @test TableAlgebra.run_julia(d, p...) == expected
 end
 
 @testset "Julia-only grouped reduction semantics" begin

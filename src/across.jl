@@ -104,7 +104,7 @@ function grouped_reductions(df, keys, mutations, outputs, native)
     names = vcat(keys, outputs)
     # Dense packed keys need neither a temporary table nor a second grouping pass.
     partition = dense_partition(packed_codes(df, keys))
-    isnothing(partition) || return grouped_summary(df, inputs, steps, names, keys, partition)
+    isnothing(partition) || return reduce_partitioned_groups(df, inputs, steps, names, keys, partition)
     native && !native_ready() && return nothing
     run_plan(df, inputs, steps, names; native)
 end

@@ -30,7 +30,7 @@ function checked_sum(total::Int128)
     Int64(total)
 end
 
-function integer_reduction(x::StridedVector{Int64}, op::UInt32, bound::Int64)
+function reduce_int64_column(x::StridedVector{Int64}, op::UInt32, bound::Int64)
     op == 16 && return isempty(x) ? Inf : Float64(minimum(x))
     op == 17 && return isempty(x) ? -Inf : Float64(maximum(x))
     # Only the mean must also be exact after promotion to Float64.
@@ -67,7 +67,7 @@ function run_ungrouped(df, inputs, steps, outputs)
             UInt32[rows]
         else
             x = df[!, inputs[s.column + 1]]::StridedVector{Int64}
-            value = integer_reduction(x, s.op, bound)
+            value = reduce_int64_column(x, s.op, bound)
             isnothing(value) && return nothing
             [value]
         end
