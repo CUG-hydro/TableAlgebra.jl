@@ -273,7 +273,7 @@ function across_summary_assignment(arg)
     if is_call(rhs, :n_distinct)
         return distinct_summary_assignment(arg)
     elseif is_call(rhs, :n) && length(rhs.args) == 1
-        return :(Mutation($(QuoteNode(name)), Symbol[], nothing, false))
+        return QuoteNode(Mutation(name, Symbol[], nothing, false))
     elseif Meta.isexpr(rhs, :call) && first(rhs.args) in reductions
         op = first(rhs.args)
         args = ordered_args(rhs)
@@ -281,8 +281,7 @@ function across_summary_assignment(arg)
         length(cols) == 1 && only(cols) isa Symbol || return mutation(arg; summary=true)
         na_rm = parse_na_rm(opt for opt in args if Meta.isexpr(opt, :kw))
         isnothing(na_rm) && return mutation(arg; summary=true)
-        builtin = :(Mutation($(QuoteNode(name)), $(QuoteNode(Symbol[only(cols)])),
-                             AcrossReduction($(QuoteNode(op)), $na_rm), false))
+        builtin = QuoteNode(Mutation(name, [only(cols)], AcrossReduction(op, na_rm), false))
         return :($(builtin_binding(op)) ? $builtin : $(mutation(arg)))
     end
     mutation(arg; summary=true)
@@ -292,7 +291,7 @@ function across_expr(df_expr, keys_expr, verb::Symbol, args; temporary=false, na
     ordinary = verb === :summarise ? across_summary_assignment : mutation
     operations = [is_call(arg, :across) ? across_call(arg, verb) : ordinary(arg) for arg in args]
     if verb === :summarise && !any(arg -> is_call(arg, :across), args)
-        ops = Expr(:ref, :Mutation, operations...)
+        ops = :(mutation_list($(operations...)))
         return :(summarise_mutations($df_expr, $keys_expr, $ops, $temporary, $native))
     end
     ops = Expr(:tuple, operations...)

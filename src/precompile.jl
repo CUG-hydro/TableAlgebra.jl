@@ -6,8 +6,8 @@ import Statistics
     # Cache keyword dispatch for the Julia-only planner, without any query.
     table_query(esc(:df), Any[]; native=false)
     table_query(:df, Any[]; native=false, post=false)
-    # Cache the syntax check for reusing groups, without expanding a query or calling a UDF.
-    reusable_groups(:(group_by(key)), Any[Expr(:kw, :out, :(f(x)))])
+    # Cache the grouped summary planner without calling a UDF.
+    grouped_summary_expr(:df, :(group_by(key)), :(summarise(out=f(x))); native=false)
     macroexpand(@__MODULE__, :(@dplyr summarize(df; m = mean(a), s = sum(b, na_rm = true), n = n())))
     df = DataFrame(a=[1, 2], b=[3, 4])
     p = plan(:(summarise(m = mean(a), s = sum(b), n = n())))

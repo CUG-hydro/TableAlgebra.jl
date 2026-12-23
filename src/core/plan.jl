@@ -222,7 +222,8 @@ function post_query(table, calls, start; native=true)
         push!(args, :(($idx, $value)))
     end
     native && (guard = :(native_ready() && post_ready() && $guard))
-    run = :(run_bound_post($table, $(QuoteNode(p)), $native, $(args...)))
+    run = !native && isempty(args) ? :(run_plan($table, $(QuoteNode(p)), false)) :
+          :(run_bound_post($table, $(QuoteNode(p)), $native, $(args...)))
     step = :(let result = $guard ? $run : nothing
                  result === nothing ? $fallback : result
              end)
@@ -309,7 +310,7 @@ function mutate_query(df, calls, last_mutate)
             mutations = map(mutation, args)
             input = isempty(keys) ? mutate_input(df, args, calls, i+1) : :(DataFrame($df))
             tail = i == last_mutate ? mutate_tail(keys, calls[i+1:end]) : nothing
-            df = :(_mutate!($input, $(QuoteNode(copy(keys))), [$(mutations...)], $(QuoteNode(tail))))
+            df = :(_mutate!($input, $(QuoteNode(copy(keys))), mutation_list($(mutations...)), $(QuoteNode(tail))))
         else
             throw(ArgumentError("expected filter, group_by or mutate; got $call"))
         end

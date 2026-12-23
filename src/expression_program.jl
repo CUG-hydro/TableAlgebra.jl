@@ -193,10 +193,16 @@ function column_program(body, inputs, fallback, kernel=nothing; summary=false)
     # Only constant caller bindings can be baked into a program. A captured
     # local may change between mutations or groups, even if its value matches now.
     caller = esc(:(@__MODULE__))
-    checks = [:($(Expr(:isdefined, esc(name))) && isconst($caller, $(QuoteNode(name))) &&
-                $(esc(name)) === $(QuoteNode(value))) for (name, value) in bindings]
+    checks = [:($(Expr(:isdefined, esc(name))) && $(esc(name)) === $(QuoteNode(value)))
+              for (name, value) in bindings]
     guard = reduce((a, b) -> Expr(:&&, a, b), checks)
-    :($choose_program($guard, $program, $fallback))
+    names = QuoteNode(collect(keys(bindings)))
+    :($choose_program($guard, $caller, $names, $program, $fallback))
 end
 
-choose_program(valid, program, fallback) = valid && fieldcount(typeof(fallback)) == 0 ? program : fallback
+# Keep caller-specific closure types out of the shared binding check.
+Base.@nospecializeinfer function choose_program(valid, scope, names, program, fallback)
+    @nospecialize program fallback
+    valid && fieldcount(typeof(fallback)) == 0 || return fallback
+    all(name -> isconst(scope, name), names) ? program : fallback
+end

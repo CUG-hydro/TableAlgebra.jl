@@ -421,6 +421,16 @@ end
     has_ref(x::Expr, ref) = any(a -> has_ref(a, ref), x.args)
     @test has_ref(expanded, GlobalRef(TableAlgebra, :run_plan))
 
+    # Both the dense plan and its fallback consume keys, not a grouped intermediate.
+    expr = macroexpand(@__MODULE__, :(@dplyr julia_only=true df |> group_by(k) |> summarise(s=sum(x))))
+    @test !has_ref(expr, GlobalRef(TableAlgebra, :group_table))
+    by_day(d) = @dplyr julia_only=true d |> group_by(k) |> summarise(s=sum(x)) |> mutate(v=s+1)
+    dates = DataFrame(k=DateTime.(2020, 1, [2, 1, 2]), x=[4, 5, 6])
+    @test (@inferred by_day(dates)) == DataFrame(k=DateTime.(2020, 1, [1, 2]), s=[5, 10], v=[6, 11])
+    let sum = first
+        @test (@dplyr dates |> group_by(k, k) |> summarise(s=sum(x))).s == [5, 4]
+    end
+
     # A Julia callback can appear on either side of the native summary.
     function with_callbacks(df, shift, visit)
         @dplyr df |> mutate(x = shift.(fleet)) |> group_by(species) |>

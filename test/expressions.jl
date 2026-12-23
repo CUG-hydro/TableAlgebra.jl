@@ -92,6 +92,13 @@ end
     @test isempty(calls)
     @test deferred(df.x) == [3, 5, 7]
     @test calls == [1]
+
+    # A multi-column filter must read its bound after the callback in each group.
+    limit = 0
+    bump_limit(x) = (limit += 2; x)
+    rows = @dplyr df |> group_by(g) |> filter(bump_limit(x) + g > !!limit) |> ungroup()
+    @test rows.x == [3, 5]
+    @test limit == 4
 end
 
 struct AliasBroadcast <: Function end

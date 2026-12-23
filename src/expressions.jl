@@ -121,7 +121,7 @@ function table_filter_expr(table, call, args)
         return :(if $table isa DataFrame && $(base_filter_binding(op)) &&
                     ($value = $(esc(name))) isa Union{Int64,Float64}
                      f = LiteralFilter($(getfield(Base, op)), $value)
-                     filter_rows($table, Symbol[], [Mutation(:filter, $(QuoteNode([col])), f, false)])
+                     filter_rows($table, Symbol[], mutation_list(Mutation(:filter, $(QuoteNode([col])), f, false)))
                  else
                      $fallback
                  end)
@@ -166,16 +166,7 @@ function unary_filter_parts(condition)
     (name, col, negated)
 end
 
-# One executor signature for any number of predicates, without a vararg constructor.
-function filter_conditions(args)
-    conditions = gensym(:conditions)
-    block = Expr(:block, :(local $conditions = Vector{Mutation}(undef, $(length(args)))))
-    for i in eachindex(args)
-        push!(block.args, :($conditions[$i] = $(filter_condition(args[i]))))
-    end
-    push!(block.args, conditions)
-    block
-end
+filter_conditions(args) = :(mutation_list($(map(filter_condition, args)...)))
 
 struct LiteralFilter{F,T} <: Function
     op::F
@@ -221,11 +212,13 @@ end
 
 function apply_conditions!(keep, df, conditions)
     for condition in conditions
-        column(c) = c === row_context ? Base.OneTo(nrow(df)) : df[!, c]
-        inputs = condition.inputs
-        if length(inputs) == 1
-            x = column(only(inputs))
-            f = condition.f
+        inputs, f = condition.inputs, condition.f
+        if f isa ColumnProgram
+            # Use the same column buffer as mutate, not a new vararg signature per schema.
+            result = evaluate_column(f.root, mutation_columns(df, inputs), f)
+            apply_filter_result!(keep, result)
+        elseif length(inputs) == 1
+            x = uses_row_context(condition) ? Base.OneTo(nrow(df)) : df[!, only(inputs)]
             if !condition.rowwise && keep isa BitVector && x isa PrimitiveFilterColumn &&
                f isa Union{UnaryFilter,LiteralFilter}
                 apply_column_filter!(keep, f, x)
@@ -233,7 +226,7 @@ function apply_conditions!(keep, df, conditions)
                 apply_filter_result!(keep, condition(x))
             end
         else
-            apply_filter_result!(keep, condition(map(column, inputs)...))
+            apply_filter_result!(keep, condition(mutation_columns(df, inputs)...))
         end
     end
 end

@@ -89,20 +89,11 @@ function table_query(input, calls; native=true, post=true)
         end
         call = calls[i]
         i += 1
-        # Group directly in Rust, even between Julia verbs; unsupported summaries stay in Julia.
-        if native && is_call(call, :group_by) && i <= length(calls) &&
+        if is_call(call, :group_by) && i <= length(calls) &&
            is_call(calls[i], :summarise) && !has_local_by(calls[i])
-            summary = try
-                native_query(:(plain_table($table)), Expr(:block, call, calls[i]))
-            catch err
-                err isa ArgumentError || rethrow()
-                nothing
-            end
-            if !isnothing(summary)
-                keys = QuoteNode(Symbol[call.args[2:end]...])
-                fallback = across_expr(:(plain_table($table)), keys, :summarise, ordered_args(calls[i]); native)
-                guard = plan_bindings((calls[i],))
-                push!(body.args, :($table = $guard ? $summary : $fallback))
+            step = grouped_summary_expr(table, call, calls[i]; native)
+            if !isnothing(step)
+                push!(body.args, :($table = $step))
                 i += 1
                 continue
             end
@@ -156,7 +147,7 @@ function table_query(input, calls; native=true, post=true)
         elseif verb === :mutate
             mutations = map(mutation, args)
             source = mutate_input(table, args, calls, i)
-            result = :(mutate_columns!($source, group_keys($table), [$(mutations...)]))
+            result = :(mutate_columns!($source, group_keys($table), mutation_list($(mutations...))))
             :(regroup_like($result, $table))
         elseif verb === :summarise
             try
@@ -172,7 +163,6 @@ function table_query(input, calls; native=true, post=true)
                 end
             catch err
                 err isa ArgumentError || rethrow()
-                fresh && reusable_groups(calls[i-2], args) && (source = table)
                 across_expr(source, :(group_keys($table)), verb, args; native)
             end
         else
@@ -190,10 +180,22 @@ function static_summary(x)
     Meta.isexpr(x, :call) && first(x.args) isa Symbol && all(static_summary, Iterators.drop(x.args, 1))
 end
 
-# External groups can omit rows; reuse only a fresh, plain group_by.
-function reusable_groups(previous, args)
-    is_call(previous, :group_by) && length(previous.args) > 1 &&
-        all(x -> x isa Symbol, previous.args[2:end]) && all(static_summary, args)
+# Pass keys to the summary executor instead of compiling an intermediate
+# grouped table and a second ungrouped plan on every dense-kernel miss.
+function grouped_summary_expr(table, group, summary; native)
+    keys = group.args[2:end]
+    args = ordered_args(summary)
+    !isempty(keys) && all(x -> x isa Symbol, keys) && all(static_summary, args) || return nothing
+    source = :(plain_table($table))  # External groups may exclude rows.
+    fallback = across_expr(source, QuoteNode(unique!(Symbol[keys...])), :summarise, args; native)
+    native || return fallback
+    fast = try
+        native_query(source, Expr(:block, group, summary))
+    catch err
+        err isa ArgumentError || rethrow()
+        return fallback
+    end
+    :($(plan_bindings((summary,))) ? $fast : $fallback)
 end
 
 function group_expr(table, verb, args)
@@ -232,6 +234,6 @@ function group_expr(table, verb, args)
     f = verb === :group_by ? :group_table : :counted_table
     df = :(plain_table($table))
     # Computed grouping keys are evaluated on the ungrouped input, even after group_by.
-    isempty(computed) || (df = :(mutate_columns!(DataFrame($df), Symbol[], [$(computed...)])))
+    isempty(computed) || (df = :(mutate_columns!(DataFrame($df), Symbol[], mutation_list($(computed...)))))
     Expr(:call, f, Expr(:parameters, options...), table, df, QuoteNode(columns))
 end

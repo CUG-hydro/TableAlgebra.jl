@@ -17,6 +17,15 @@ function row_mutation(name, cols, @nospecialize(getop), scope, op)
     Mutation(name, cols, (xs...) -> broadcast(getop(), xs...), false)
 end
 
+# Share one packing loop across queries, independent of the operation count.
+@noinline function mutation_list(ops::Mutation...)
+    out = Vector{Mutation}(undef, length(ops))
+    for i in eachindex(ops)
+        out[i] = ops[i]
+    end
+    out
+end
+
 (m::Mutation)(xs...) = m.rowwise ? broadcast(m.f, xs...) : m.f(xs...)
 struct ContextColumn{F} <: Function
     f::F
@@ -53,7 +62,9 @@ function mutation_frame(table, safe, target)
     out
 end
 
-mutation_columns(df, inputs) = AbstractVector[df[!, name] for name in inputs]
+function mutation_columns(df, inputs)
+    AbstractVector[name === row_context ? Base.OneTo(nrow(df)) : df[!, name] for name in inputs]
+end
 
 function transform_column!(table, m)
     m.f isa ColumnProgram && transform_program!(table, m) && return table
