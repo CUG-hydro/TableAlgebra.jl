@@ -184,7 +184,7 @@ function gather_rows(df, rows, cols=:)
     names = cols isa Colon ? propertynames(df) : cols
     columns = AbstractVector[df[!, name] for name in names]
     for col in columns
-        col isa Vector{<:Union{Missing,Bool,Base.BitInteger,Base.IEEEFloat,String}} ||
+        col isa Vector{<:Union{Missing,Bool,Base.BitInteger,Base.IEEEFloat,String,Date,DateTime}} ||
             return df[rows, cols]
     end
     indices = rows isa AbstractVector{Bool} ? findall(rows) : rows

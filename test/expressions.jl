@@ -94,6 +94,36 @@ end
     @test calls == [1]
 end
 
+struct AliasBroadcast <: Function end
+Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}, ::Int) = x
+
+@testset "Dense column broadcasts" begin
+    calls = Int[]
+    shift(x, n) = (push!(calls, x); x + n)
+    delta = 2
+    df = DataFrame(x=[1, 2, 3])
+    out = @dplyr df mutate(y=shift.(x, !!delta), z=isodd.(y))
+    @test calls == df.x
+    @test out.y == [3, 4, 5] && out.z == [true, false, true]
+    @test out.z isa BitVector
+
+    # A callback may widen its result, or change a scalar reference mid-loop.
+    widen(x) = x == 1 ? x : missing
+    @test isequal((@dplyr df mutate(y=widen.(x))).y, widen.(df.x))
+    ref = Ref(10)
+    advance(x, n) = (ref[] += 1; x + n)
+    @test (@dplyr df mutate(y=advance.(x, !!ref))).y == [11, 13, 15]
+    @test isempty((@dplyr df[1:0, :] mutate(y=shift.(x, !!delta))).y)
+    @test calls == df.x
+
+    alias = AliasBroadcast()
+    out = @dplyr df mutate(y=alias.(x, 1))
+    @test out.y == df.x && out.y !== out.x
+    total(x) = (push!(calls, sum(x)); sum(x))
+    @test (@dplyr df mutate(y=total(x) + !!delta)).y == fill(8, 3)
+    @test calls == [1, 2, 3, 6]
+end
+
 @testset "consecutive mutations" begin
     copies = 2048
     df = repeat(DataFrame(g=[1, 2, 1], x=[2, 4, 6], y=[3, 1, 2]), copies)

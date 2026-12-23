@@ -87,6 +87,9 @@ for K in (Int, String), A in (Int, Float64), B in (Int, Float64)
     precompile(join_filter_rows, (Vector{K}, Vector{K}, Vector{A}, Vector{B}))
 end
 # Cache independently dispatched column copies, not Base indexing.
+for T in (Date, DateTime), K in (T, Union{Missing,T})
+    precompile(gather_column, (Vector{K}, Vector{Int}))
+end
 for T in (Bool, Int32, UInt32, Int, Float32, Float64, String), K in (T, Union{Missing,T})
     precompile(gather_column, (Vector{K}, Vector{Int}))
     precompile(gather_column, (Vector{K}, Colon))
@@ -227,7 +230,7 @@ end
     ints, floats = [2, 3], [2.0, 3.0]
     for op in (+, -, *, /), lhs in (ints, floats), rhs in (ints, floats)
         broadcast(op, lhs, rhs)
-        broadcast(op, lhs, first(rhs))
+        column_broadcast(op, lhs, first(rhs))
         broadcast(op, first(lhs), rhs)
     end
     # Date differences and calendar offsets use the same column kernels in
@@ -235,11 +238,11 @@ end
     for col in ([Date(2000)], [DateTime(2000)])
         broadcast(-, col, col)
         for op in (+, -), unit in (Dates.Day, Dates.Month, Dates.Year)
-            broadcast(op, col, unit(1))
+            column_broadcast(op, col, unit(1))
         end
     end
     for col in (ints, floats), op in (abs, abs2, sqrt)
-        broadcast(op, col)
+        column_broadcast(op, col)
     end
     df = DataFrame(key=[1, 2], weight=floats, units=ints)
     groups = groupby(df, :key; sort=false)

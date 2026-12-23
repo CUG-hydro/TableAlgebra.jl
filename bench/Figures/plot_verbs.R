@@ -52,7 +52,7 @@ add_symbols <- function(defs) {
   )
   xml_add_child(defs, julia)
   if (figures) {
-    rust <- xml_root(read_xml("assets/rust-logo.svg"))
+    rust <- xml_root(read_xml("bench/assets/rust-logo.svg"))
     xml_name(rust) <- "symbol"
     xml_attr(rust, "id") <- "rust"
     xml_attr(rust, "color") <- colours[["dplyr-rs"]]

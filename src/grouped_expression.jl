@@ -2,8 +2,6 @@ using Dates: Dates, Period
 
 # Pointwise numeric operations do not depend on group boundaries. Only reductions
 # need group views; expand each group's scalar back to its original row positions.
-const PlainNumber = Union{Missing,Bool,Int8,Int16,Int32,Int64,UInt8,UInt16,UInt32,UInt64,Float16,Float32,Float64}
-
 # Moving operations across groups is safe only for total kernels with fixed result
 # types. In particular, keep domain errors and DataFrames' per-group widening in order.
 const LiftNumber = Union{Int8,Int16,Int32,Int64,Float16,Float32,Float64}
@@ -70,25 +68,27 @@ function reduce_program(m::Mutation, df::DataFrame, rows)
     a isa Tuple || b isa Tuple || return nothing
     lhs = a isa Tuple ? reduce_groups(a[1], a[2], rows) : a
     rhs = b isa Tuple ? reduce_groups(b[1], b[2], rows) : b
-    broadcast(op, lhs, rhs)
+    column_broadcast(op, lhs, rhs)
 end
 
 function transform_program!(table, m)
-    isnothing(m.f.reader) || return false
     grouped = table isa GroupedDataFrame
     df = grouped ? parent(table) : table
-    if df isa DataFrame && nrow(df) > 0 && !uses_row_context(m) && isempty(colmetadatakeys(df))
-        cols = mutation_columns(df, m.inputs)
-        if grouped
-            can_lift(m.f.root) && all(lift_column, cols) || return false
-            value = grouped_value(m.f.root, cols, table)
-        else
-            # General reductions can return iterators or custom objects; leave normalization to DataFrames.
-            can_lift(m.f.root) && all(c -> c isa Vector{<:PlainNumber}, cols) || return false
-            value = evaluate_column(m.f.root, cols, m.f)
-        end
+    df isa DataFrame && nrow(df) > 0 && !uses_row_context(m) && isempty(colmetadatakeys(df)) || return false
+    cols = mutation_columns(df, m.inputs)
+    if grouped
+        isnothing(m.f.reader) && can_lift(m.f.root) && all(lift_column, cols) || return false
+        value = grouped_value(m.f.root, cols, table)
         df[!, m.name] = value isa AbstractVector ? value : fill(value, nrow(df))
-        return true
+    else
+        m.f.root.rowwise && !isempty(cols) && all(c -> c isa Vector, cols) || return false
+        value = evaluate_column(m.f.root, cols, m.f)
+        if value isa Union{Vector,BitVector} && length(value) == nrow(df) && !any(c -> c === value, cols)
+            df[!, m.name] = value
+        else
+            # Normalize unusual broadcast results without calling the user's function twice.
+            transform!(df, m.inputs => Returns(value) => m.name; threads=false)
+        end
     end
-    false
+    true
 end

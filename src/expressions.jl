@@ -216,7 +216,7 @@ function filter_rows(df, keys, conditions)
             apply_conditions!(view(keep, rows), view(df, rows, :), conditions)
         end
     end
-    df[keep, :]
+    gather_rows(df, keep)
 end
 
 function apply_conditions!(keep, df, conditions)

@@ -1,5 +1,28 @@
 using Statistics: mean as statistics_mean
 
+using Base.Broadcast: Broadcasted, DefaultArrayStyle, combine_eltypes
+
+# Honor custom broadcast lowering, but compile only a dense loop for a new
+# scalar function. Let Base handle widening, bit packing and custom axes.
+column_broadcast(f, args...) = broadcast(f, args...)
+column_broadcast(f::F, x::Vector) where F = materialize_column(Base.broadcasted(f, x))
+column_broadcast(f::F, x::Vector, y) where F = materialize_column(Base.broadcasted(f, x, y))
+column_broadcast(f::F, x::Vector, y::AbstractArray) where F = broadcast(f, x, y)
+materialize_column(bc) = Base.materialize(bc)
+
+function materialize_column(bc::Broadcasted{DefaultArrayStyle{1},Nothing})
+    args = bc.args
+    args isa Union{Tuple{Vector},Tuple{Vector,Union{Number,Base.RefValue}}} || return Base.materialize(bc)
+    R = combine_eltypes(bc.f, args)
+    isconcretetype(R) && R !== Bool || return Base.materialize(bc)
+    x = first(args)
+    out = Vector{R}(undef, length(x))
+    for i in eachindex(x)
+        out[i] = length(args) == 1 ? bc.f(x[i]) : bc.f(x[i], args[2][])
+    end
+    out
+end
+
 abstract type ColumnOperand end
 
 struct ColumnInput <: ColumnOperand
@@ -37,11 +60,11 @@ function evaluate_column(x::ColumnCall, xs, p::ColumnProgram)
     f = x.f isa ColumnRead ? p.reader(x.f.index) : x.f
     if length(x.args) == 1
         a = evaluate_column(x.args[1], xs, p)
-        return x.rowwise ? broadcast(f, a) : f(a)
+        return x.rowwise ? column_broadcast(f, a) : f(a)
     elseif length(x.args) == 2
         a = evaluate_column(x.args[1], xs, p)
         b = evaluate_column(x.args[2], xs, p)
-        return x.rowwise ? broadcast(f, a, b) : f(a, b)
+        return x.rowwise ? column_broadcast(f, a, b) : f(a, b)
     end
     args = Any[evaluate_column(arg, xs, p) for arg in x.args]
     x.f === query_compare && return compare_column(args)
