@@ -175,6 +175,9 @@ end
     # Temporal callbacks and numeric kernels share the grouped row views.
     for (T, F) in ((Date, Float32), (DateTime, Float64))
         data = DataFrame(k=[1, 1], t=[T(2000), T(2001)], x=F[1, 2])
+        # Compile row selection by index and by mask for temporal columns.
+        data[findall(>(1), data.x), :]
+        data[trues(2), :]
         rows = group_row_views(groupby(data, :k))
         for f in (minimum, maximum)
             reduce_groups(f, data.t, rows)
@@ -227,6 +230,7 @@ end
 
 # Cache the evaluator and common primitive signatures, not complete user queries.
 @compile_workload begin
+    expression_mutation(:out, :(x + !!v); summary=SummaryBindings(gensym(:reader), Expr[]))
     ints, floats = [2, 3], [2.0, 3.0]
     for op in (+, -, *, /), lhs in (ints, floats), rhs in (ints, floats)
         broadcast(op, lhs, rhs)
@@ -236,7 +240,7 @@ end
     # Date differences and calendar offsets use the same column kernels in
     # mutate and after grouped reductions, independent of names or formulas.
     for col in ([Date(2000)], [DateTime(2000)])
-        broadcast(-, col, col)
+        column_broadcast(-, col, col)
         for op in (+, -), unit in (Dates.Day, Dates.Month, Dates.Year)
             column_broadcast(op, col, unit(1))
         end
@@ -250,8 +254,12 @@ end
     @dplyr groups mutate(norm=abs2(weight + prod(units)))
 end
 
+# Dynamic calls across the heterogeneous column and operand boundaries.
+precompile(keyword_mutation, (Mutation, Function, Int, Bool))
+precompile(ColumnProgram, (ColumnCall, Function))
 for operand in (ColumnCall, ColumnLiteral, ColumnRead)
     precompile(summary_operand, (operand, ColumnProgram, DataFrame, Vector{Symbol}))
+    precompile(evaluate_column, (operand, Vector{AbstractVector}, ColumnProgram))
 end
 
 # Grouped expressions and DataFrames callbacks receive different kinds of column views.

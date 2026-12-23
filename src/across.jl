@@ -267,7 +267,20 @@ function across_call(arg, verb)
                     $(get(options, :names, nothing)), $(name isa Symbol ? String(name) : "")))
 end
 
-function across_summary_assignment(arg)
+struct KeywordReduction <: Function
+    reader::Function
+    slot::Int
+    na_rm::Bool
+end
+
+(r::KeywordReduction)(x) = r.reader(r.slot)(x; na_rm=r.na_rm)
+
+function keyword_mutation(m::Mutation, reader, slot, builtin)
+    builtin && return m
+    Mutation(m.name, m.inputs, KeywordReduction(reader, slot, reduction(m).na_rm), false)
+end
+
+function across_summary_assignment(arg, summary)
     Meta.isexpr(arg, :kw, 2) && first(arg.args) isa Symbol || throw(ArgumentError("expected name = f(column, ...)"))
     name, rhs = arg.args
     if is_call(rhs, :n_distinct)
@@ -278,26 +291,37 @@ function across_summary_assignment(arg)
         op = first(rhs.args)
         args = ordered_args(rhs)
         cols = filter(x -> !Meta.isexpr(x, :kw), args)
-        length(cols) == 1 && only(cols) isa Symbol || return mutation(arg; summary=true)
+        length(cols) == 1 && only(cols) isa Symbol || return mutation(arg; summary)
         na_rm = parse_na_rm(opt for opt in args if Meta.isexpr(opt, :kw))
-        isnothing(na_rm) && return mutation(arg; summary=true)
+        isnothing(na_rm) && return mutation(arg; summary)
         builtin = QuoteNode(Mutation(name, [only(cols)], AcrossReduction(op, na_rm), false))
-        return :($(builtin_binding(op)) ? $builtin : $(mutation(arg)))
+        guard = builtin_binding(op)
+        if length(args) == 1 || only(cols) in column_constants
+            return :($guard ? $builtin : $(mutation(arg)))
+        end
+        slot = column_read!(summary.slots, esc(op))
+        return :(keyword_mutation($builtin, $(summary.reader), $(slot.index), $guard))
     end
-    mutation(arg; summary=true)
+    mutation(arg; summary)
 end
 
 function across_expr(df_expr, keys_expr, verb::Symbol, args; temporary=false, native=true)
-    ordinary = verb === :summarise ? across_summary_assignment : mutation
+    summary = SummaryBindings(gensym(:reader), Expr[])
+    ordinary(arg) = verb === :summarise ? across_summary_assignment(arg, summary) : mutation(arg)
     operations = [is_call(arg, :across) ? across_call(arg, verb) : ordinary(arg) for arg in args]
-    if verb === :summarise && !any(arg -> is_call(arg, :across), args)
-        ops = :(mutation_list($(operations...)))
-        return :(summarise_mutations($df_expr, $keys_expr, $ops, $temporary, $native))
-    end
-    ops = Expr(:tuple, operations...)
     if verb === :summarise
+        across = any(arg -> is_call(arg, :across), args)
+        ops = across ? Expr(:tuple, operations...) : :(mutation_list($(operations...)))
+        if !isempty(summary.slots)
+            ops = :(let
+                        $(summary.reader) = $(column_reader(summary.slots))
+                        $ops
+                    end)
+        end
+        across || return :(summarise_mutations($df_expr, $keys_expr, $ops, $temporary, $native))
         return :(across_summarise($df_expr, $keys_expr, $ops; temporary=$temporary, native=$native))
     end
+    ops = Expr(:tuple, operations...)
     outputs = verb === :transmute ? :(Symbol[]) : nothing
     :(mutate_columns!(DataFrame($df_expr), $keys_expr, $ops, $outputs; temporary=$temporary))
 end

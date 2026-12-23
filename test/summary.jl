@@ -386,6 +386,49 @@ end
     end
 end
 
+module SummaryBindings
+using DataFrames, TableAlgebra
+
+const off = 11
+macro add_offset(df)
+    :(@dplyr $(esc(df)) |> mutate(y=x + !!off))
+end
+
+shift = 1
+function change(x)
+    global shift += 1
+    first(x)
+end
+
+d = DataFrame(k=[2, 1, 1, 2], x=[5, 3, 7, 9])
+got = @dplyr d |> group_by(k) |> summarise(a=change(x), b=maximum(x) + !!shift)
+end
+
+@testset "Grouped summaries resolve bindings at call time" begin
+    @test SummaryBindings.got == DataFrame(k=[1, 2], a=[3, 5], b=[10, 12])
+
+    df = DataFrame(k=[1, 2], x=[1, 2], missing=[3, 4])
+    let off = 0
+        @test (SummaryBindings.@add_offset df).y == [12, 13]
+    end
+    let sum = (x; na_rm) -> ismissing(x) ? 42 : 99
+        got = @dplyr df |> group_by(k) |> summarise(z=sum(missing; na_rm=true))
+        @test got.z == [42, 42]
+    end
+
+    let sum, d = SummaryBindings.d
+        seen = Bool[]
+        sum = (x; na_rm) -> begin
+            sum = (x; na_rm) -> (push!(seen, na_rm); last(x))
+            push!(seen, na_rm)
+            first(x)
+        end
+        got = @dplyr d |> group_by(k) |> summarise(a=sum(x; na_rm=true), b=sum(x, na_rm=false))
+        @test got == DataFrame(k=[1, 2], a=[3, 9], b=[7, 9])
+        @test seen == [true, true, false, false]
+    end
+end
+
 @testset "Scalar summaries over fresh and external groups" begin
     df = DataFrame(k=[2, 1, 2, 1], x=[10, 20, 30, 40])
     calls = Int[]

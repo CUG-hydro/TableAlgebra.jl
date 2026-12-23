@@ -113,7 +113,7 @@ function column_operand(x, inputs, bindings)
         f = popfirst!(args)
     end
     if bindings isa Vector && Meta.isexpr(f, :escape, 1)
-        name = only(f.args)
+        name = f.args[1]
         # Dotted operators rely on Julia's broadcast lowering, not a binding named .+.
         if name isa Symbol
             startswith(String(name), '.') && return nothing
@@ -167,26 +167,40 @@ function column_binding!(bindings, name)
     bindings[name] = f
 end
 
-function column_program(body, inputs, fallback, kernel=nothing; summary=false)
+# A summary shares one set of slots, including shadowed keyword reductions.
+struct SummaryBindings
+    reader::Symbol
+    slots::Vector{Expr}
+end
+
+function column_reader(slots)
+    slot = gensym(:slot)
+    lookup = last(slots)
+    for i in length(slots)-1:-1:1
+        lookup = Expr(:if, :($slot === $i), slots[i], lookup)
+    end
+    # An enclosing macro can bind names outside the caller's module.
+    Expr(:->, slot, lookup)
+end
+
+function column_program(body, inputs, fallback, kernel=nothing; summary=nothing)
     bindings = Dict{Symbol,Any}()
     root = column_operand(body, inputs, bindings)
     if !(root isa ColumnCall)
         # Keep plain UDFs callable directly. Post-reduction arithmetic may read
         # captured values (e.g. minimum(t) - !!offset) once per group.
-        summary && !is_call(body, :broadcast) && return fallback
-        readers = Expr[]
-        root = column_operand(body, inputs, readers)
-        root isa ColumnCall || return fallback
-        # Grouped reductions may inspect a binding once for the whole column.
-        # A qualified lookup can run arbitrary getproperty code.
-        summary && any(r -> !(only(r.args) isa Symbol), readers) && return fallback
-        # One lazy lookup per expression, regardless of how many names it reads.
-        slot = gensym(:slot)
-        lookup = last(readers)
-        for i in length(readers)-1:-1:1
-            lookup = :($slot === $i ? $(readers[i]) : $lookup)
+        grouped = !isnothing(summary)
+        grouped && !is_call(body, :broadcast) && return fallback
+        slots = grouped ? summary.slots : Expr[]
+        n = length(slots)
+        root = column_operand(body, inputs, slots)
+        # Qualified lookups may invoke getproperty; never hoist them over groups.
+        if !(root isa ColumnCall) || grouped && any(i -> !(slots[i].args[1] isa Symbol), n+1:length(slots))
+            resize!(slots, n)
+            return fallback
         end
-        return :($ColumnProgram($(QuoteNode(root)), $slot -> $lookup))
+        reader = grouped ? summary.reader : column_reader(slots)
+        return :($ColumnProgram($(QuoteNode(root)), $reader))
     end
     program = QuoteNode(isnothing(kernel) ? ColumnProgram(root, nothing) : kernel)
     isempty(bindings) && return program

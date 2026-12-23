@@ -82,7 +82,7 @@ query_compare(op, x, y) = order_missing(x) || order_missing(y) ? missing : op(x,
 
 include("expression_program.jl")
 
-function expression_mutation(name, rhs, kernel=nothing; summary=false)
+function expression_mutation(name, rhs, kernel=nothing; summary=nothing)
     columns, params = Symbol[], Symbol[]
     function bind(col)
         i = findfirst(==(col), columns)

@@ -71,7 +71,7 @@ function reduce_program(m::Mutation, df::DataFrame, rows)
     column_broadcast(op, lhs, rhs)
 end
 
-function transform_program!(table, m)
+function transform_program!(table, m::Mutation)
     grouped = table isa GroupedDataFrame
     df = grouped ? parent(table) : table
     df isa DataFrame && nrow(df) > 0 && !uses_row_context(m) && isempty(colmetadatakeys(df)) || return false

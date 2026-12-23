@@ -230,7 +230,7 @@ function post_query(table, calls, start; native=true)
     step, last_call + 1
 end
 
-function mutation(arg; summary=false)
+function mutation(arg; summary=nothing)
     Meta.isexpr(arg, :kw, 2) && first(arg.args) isa Symbol || throw(ArgumentError("expected name = f(column, ...)"))
     name, rhs = arg.args
     rowwise = Meta.isexpr(rhs, :., 2) && Meta.isexpr(rhs.args[2], :tuple)
