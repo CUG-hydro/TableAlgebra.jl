@@ -1,5 +1,8 @@
 using DataFrames: GroupedDataFrame, groupcols, metadata, metadata!
 
+group_source(df::AbstractDataFrame) = df
+group_source(g::GroupedDataFrame) = parent(g)
+
 plain_table(df::AbstractDataFrame) = df
 function plain_table(g::GroupedDataFrame)
     # A DataFrames group view may exclude rows (skipmissing or a subset of groups).
@@ -31,7 +34,8 @@ end
 
 function counted_table(table, df, added; drop=drop_policy(table), tally=false, options...)
     keys = group_keys(table)
-    out = count_rows(df, keys, added; drop, options...)
+    out = count_rows(df, keys, added; drop, options...)::DataFrame
+    table isa AbstractDataFrame && return out
     # count restores the input groups; tally is a summary over the existing keys.
     regroup(out, tally ? keys[1:end-1] : keys, drop_policy(table))
 end
@@ -105,6 +109,10 @@ function table_query(input, calls; native=true, post=true)
         end
         Meta.isexpr(call, :call) || throw(ArgumentError("expected a table verb: $call"))
         verb, args = first(call.args), ordered_args(call)
+        # A fresh group_by covers its entire input. Avoid compiling the subset-view
+        # path of plain_table even when a summary must rebuild the grouping.
+        fresh = verb === :summarise && i > 2 && is_call(calls[i-2], :group_by)
+        source = fresh ? :(group_source($table)) : :(plain_table($table))
         step = if has_local_by(call)
             local_by_expr(table, verb, args; native)
         elseif verb in (:group_by, :count, :tally)
@@ -143,7 +151,7 @@ function table_query(input, calls; native=true, post=true)
         elseif verb === :filter
             table_filter_expr(table, call, args)
         elseif verb === :transmute || needs_table_transform(verb, args)
-            result = across_expr(:(plain_table($table)), :(group_keys($table)), verb, args; native)
+            result = across_expr(source, :(group_keys($table)), verb, args; native)
             verb === :summarise ? result : :(regroup_like($result, $table))
         elseif verb === :mutate
             mutations = map(mutation, args)
@@ -153,7 +161,7 @@ function table_query(input, calls; native=true, post=true)
         elseif verb === :summarise
             try
                 p = plan(call)
-                fallback = across_expr(:(plain_table($table)), :(group_keys($table)), verb, args; native)
+                fallback = across_expr(source, :(group_keys($table)), verb, args; native)
                 guard = plan_bindings((call,))
                 if native
                     :($guard ? table_summary($table, $(QuoteNode(p))) : $fallback)
@@ -164,8 +172,7 @@ function table_query(input, calls; native=true, post=true)
                 end
             catch err
                 err isa ArgumentError || rethrow()
-                fresh = i > 2 && reusable_groups(calls[i-2], args)
-                source = fresh ? table : :(plain_table($table))
+                fresh && reusable_groups(calls[i-2], args) && (source = table)
                 across_expr(source, :(group_keys($table)), verb, args; native)
             end
         else
@@ -176,19 +183,17 @@ function table_query(input, calls; native=true, post=true)
     :(let $table = $input; $body; $table end)
 end
 
-# External groups can omit rows. Reuse only the preceding plain group_by, and
-# only for direct calls with column names or numeric literals as arguments.
-# Resolving a computed callable before the summary could mutate the keys.
+# A computed callable can mutate grouping keys before the first group is read.
+function static_summary(x)
+    x isa Union{Symbol,Number} && return true
+    Meta.isexpr(x, :kw, 2) && return static_summary(last(x.args))
+    Meta.isexpr(x, :call) && first(x.args) isa Symbol && all(static_summary, Iterators.drop(x.args, 1))
+end
+
+# External groups can omit rows; reuse only a fresh, plain group_by.
 function reusable_groups(previous, args)
-    is_call(previous, :group_by) && length(previous.args) > 1 || return false
-    all(x -> x isa Symbol, previous.args[2:end]) || return false
-    for arg in args
-        Meta.isexpr(arg, :kw, 2) || return false
-        rhs = arg.args[2]
-        Meta.isexpr(rhs, :call) && first(rhs.args) isa Symbol || return false
-        all(x -> x isa Union{Symbol,Number}, Iterators.drop(rhs.args, 1)) || return false
-    end
-    true
+    is_call(previous, :group_by) && length(previous.args) > 1 &&
+        all(x -> x isa Symbol, previous.args[2:end]) && all(static_summary, args)
 end
 
 function group_expr(table, verb, args)

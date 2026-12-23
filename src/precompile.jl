@@ -158,10 +158,9 @@ end
     groups = groupby(obs, partition_keys(obs, groupcols, :id); sort=false)
     write_column!(obs, groups, Mutation(:v2, [:v], reverse, false), obs.v)
     write_column!(obs, groups, Mutation(:v3, [:v2], abs, true), obs.v2)
-    # Cache DataFrames' two-result adapter for both numeric column types.
-    grouped = groupby(obs, groupcols; sort=true)
-    combine(grouped, Pair[[:i] => PairedReduction(:sum) => [:s, :m],
-                          [:v] => PairedReduction(:maximum) => [:hi, :lo]]; threads=false)
+    # Share a scan within each column, even in a summary with a callback.
+    @dplyr obs |> group_by(a, b) |>
+        summarise(s=sum(i), m=mean(i), hi=maximum(v), lo=minimum(v), head=first(i))
     # DataFrames specializes grouping on key types and scalar adapters on column storage.
     for sorted in (true, nothing)
         groupby(obs, [:i, :a]; sort=sorted)
@@ -170,13 +169,24 @@ end
     groupby(DataFrame(k=[1, typemax(Int64)]), [:k]; sort=true)
     counts = Mutation(:rows, Symbol[], nothing, false)
     total = Mutation(:total, [:x], AcrossReduction(:sum, true), false)
+    # Temporal callbacks and numeric kernels share the grouped row views.
+    for (T, F) in ((Date, Float32), (DateTime, Float64))
+        data = DataFrame(k=[1, 1], t=[T(2000), T(2001)], x=F[1, 2])
+        rows = group_row_views(groupby(data, :k))
+        for f in (minimum, maximum)
+            reduce_groups(f, data.t, rows)
+        end
+        earliest = Mutation(:first_time, [:t], minimum, false)
+        summarise_mutations(data, [:k], Mutation[earliest, total], false, false)
+    end
     for x in ([2, 3], [2, missing])
         data = DataFrame(k=["a", missing], x=x)
         summarise_mutations(data, [:k], Mutation[counts, total], false, false)
     end
-    # Cache scalar collection independently of the grouping schema and query plan.
-    for col in ([1, 2], [1, missing], [1., 2.], [1., missing])
-        reduce_groups(col, [1, 2], [1:2], Step(16, 0, true))
+    # Exercise the shared scan with and without missing values.
+    p = plan(:(group_by(k); summarise(lo=minimum(x, na_rm=true), hi=maximum(x, na_rm=true))))
+    for col in ([1, 2], [1, missing], Float32[1, 2], [1f0, missing], [1., 2.], [1., missing])
+        run_julia(DataFrame(k=[1, 1], x=col), p...)
     end
     # Exercise the result schema without calling Rust during package precompilation.
     DataFrame(AbstractVector[Int64[1], Float64[2], UInt32[1]], [:key, :value, :rows]; copycols=false)
@@ -220,6 +230,14 @@ end
         broadcast(op, lhs, first(rhs))
         broadcast(op, first(lhs), rhs)
     end
+    # Date differences and calendar offsets use the same column kernels in
+    # mutate and after grouped reductions, independent of names or formulas.
+    for col in ([Date(2000)], [DateTime(2000)])
+        broadcast(-, col, col)
+        for op in (+, -), unit in (Dates.Day, Dates.Month, Dates.Year)
+            broadcast(op, col, unit(1))
+        end
+    end
     for col in (ints, floats), op in (abs, abs2, sqrt)
         broadcast(op, col)
     end
@@ -227,6 +245,10 @@ end
     groups = groupby(df, :key; sort=false)
     @dplyr df mutate(amount=abs2(weight / units))
     @dplyr groups mutate(norm=abs2(weight + prod(units)))
+end
+
+for operand in (ColumnCall, ColumnLiteral, ColumnRead)
+    precompile(summary_operand, (operand, ColumnProgram, DataFrame, Vector{Symbol}))
 end
 
 # Grouped expressions and DataFrames callbacks receive different kinds of column views.

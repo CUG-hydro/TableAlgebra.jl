@@ -1,3 +1,5 @@
+using Dates: Dates, Period
+
 # Pointwise numeric operations do not depend on group boundaries. Only reductions
 # need group views; expand each group's scalar back to its original row positions.
 const PlainNumber = Union{Missing,Bool,Int8,Int16,Int32,Int64,UInt8,UInt16,UInt32,UInt64,Float16,Float32,Float64}
@@ -25,15 +27,54 @@ function grouped_value(x::ColumnCall, cols, groups)
 end
 
 function group_scalars(f::F, col, groups) where F
-    values = [f(view(col, group_rows(g))) for g in groups]
+    rows = group_row_views(groups)
+    values = reduce_groups(f, col, rows)
     out = similar(values, length(col))
-    for (i, g) in enumerate(groups)
-        out[group_rows(g)] .= values[i]
+    for (i, group) in enumerate(rows)
+        out[group] .= values[i]
     end
     out
 end
 
+# In a compound summary, reductions are Julia calls, not AcrossReduction:
+# Integer extrema and Float32 sums must keep their native result types.
+summary_binding(p::ColumnProgram, f) = f isa ColumnRead ? p.reader(f.index) : f
+
+function summary_operand(x::ColumnOperand, p::ColumnProgram, df, inputs)
+    if x isa ColumnCall
+        !x.rowwise && length(x.args) == 1 && only(x.args) isa ColumnInput || return nothing
+        f = summary_binding(p, x.f)
+        f isa Union{typeof(minimum),typeof(maximum),typeof(sum),typeof(statistics_mean)} || return nothing
+        col = df[!, inputs[only(x.args).index]]
+        temporal = col isa Union{Vector{Date},Vector{DateTime}} && (f === minimum || f === maximum)
+        temporal || lift_column(col) || return nothing
+        return (f, col)
+    end
+    v = x isa ColumnLiteral ? x.value : summary_binding(p, x)
+    v isa LiftNumber || (v isa Period && parentmodule(typeof(v)) === Dates) || return nothing
+    v
+end
+
+# Resolve only pure scalar expressions, at their position in the output list.
+# An earlier callback may have changed either the input column or a binding.
+function reduce_program(m::Mutation, df::DataFrame, rows)
+    p = m.f::ColumnProgram
+    root = p.root
+    root.rowwise && length(root.args) == 2 || return nothing
+    op = summary_binding(p, root.f)
+    op isa Union{typeof(+),typeof(-),typeof(*),typeof(/)} || return nothing
+    a = summary_operand(root.args[1], p, df, m.inputs)
+    isnothing(a) && return nothing
+    b = summary_operand(root.args[2], p, df, m.inputs)
+    isnothing(b) && return nothing
+    a isa Tuple || b isa Tuple || return nothing
+    lhs = a isa Tuple ? reduce_groups(a[1], a[2], rows) : a
+    rhs = b isa Tuple ? reduce_groups(b[1], b[2], rows) : b
+    broadcast(op, lhs, rhs)
+end
+
 function transform_program!(table, m)
+    isnothing(m.f.reader) || return false
     grouped = table isa GroupedDataFrame
     df = grouped ? parent(table) : table
     if df isa DataFrame && nrow(df) > 0 && !uses_row_context(m) && isempty(colmetadatakeys(df))
@@ -44,7 +85,7 @@ function transform_program!(table, m)
         else
             # General reductions can return iterators or custom objects; leave normalization to DataFrames.
             can_lift(m.f.root) && all(c -> c isa Vector{<:PlainNumber}, cols) || return false
-            value = evaluate_column(m.f.root, cols)
+            value = evaluate_column(m.f.root, cols, m.f)
         end
         df[!, m.name] = value isa AbstractVector ? value : fill(value, nrow(df))
         return true

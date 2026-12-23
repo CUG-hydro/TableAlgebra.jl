@@ -1,7 +1,8 @@
 @testset "pivot_longer" begin
     df = DataFrame(id=[2, 1], a=[10, 20], b=[30, 40])
     expected = DataFrame(id=[2, 1, 2, 1], variable=["a", "a", "b", "b"], value=[10, 20, 30, 40])
-    @test (@dplyr df pivot_longer(a:b)) == expected
+    longer(d) = @dplyr d pivot_longer(a:b)
+    @test (@inferred longer(df)) == expected
     @test (@dplyr df pivot_longer(-id)) == expected
     @test (@dplyr df pivot_longer(everything(), -id)) == expected
     @test (@dplyr df pivot_longer(; cols=[:a, "b"])) == expected

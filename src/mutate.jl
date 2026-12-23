@@ -30,7 +30,7 @@ uses_row_context(m) = length(m.inputs) == 1 && only(m.inputs) === row_context
 function mutation_source(table, m, f)
     uses_row_context(m) || return m.inputs => f => m.name
     # Any one column carries the row count; AsTable(:) would compile for every schema.
-    df = table isa GroupedDataFrame ? parent(table) : table
+    df = group_source(table)
     ncol(df) > 0 && isempty(colmetadatakeys(df)) && return 1 => f => m.name
     AsTable(:) => ContextColumn(f) => m.name
 end

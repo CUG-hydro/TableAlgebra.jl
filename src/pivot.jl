@@ -6,6 +6,7 @@ function pivot_longer_table(table, selectors; names_to=:variable, values_to=:val
     ids = setdiff(propertynames(df), columns)
     out = stack(df, columns, ids; variable_name=names_to, value_name=values_to)
     values_drop_na && (out = out[findall(!ismissing, out[!, values_to]), :])
+    table isa AbstractDataFrame && return out::DataFrame
     regroup(out, intersect(group_keys(table), ids), drop_policy(table))
 end
 

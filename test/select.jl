@@ -1,3 +1,14 @@
+@testset "inferred ungrouped results" begin
+    df = DataFrame(k=[1, 1, 2], x=[3, 4, 5])
+    project(d) = @dplyr d |> select(k)
+    counts(d) = @dplyr d |> count(k)
+    joined(d, lookup) = @dplyr d |> left_join(lookup, by=k)
+
+    keys = @inferred project(df)
+    totals = @inferred counts(keys)
+    @test (@inferred joined(df, totals)) == DataFrame(k=df.k, x=df.x, n=[2, 2, 1])
+end
+
 @testset "intermediate projections" begin
     df = DataFrame(g=[2, 1, 2, 1], x=Union{Missing,Float64}[3, missing, NaN, 2], y=[4, 5, 6, 7])
     original = copy(df)

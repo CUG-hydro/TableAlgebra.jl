@@ -10,6 +10,11 @@ struct ColumnLiteral <: ColumnOperand
     value::Any
 end
 
+# Read a captured name at its original position, not when building the query.
+struct ColumnRead <: ColumnOperand
+    index::Int
+end
+
 struct ColumnCall <: ColumnOperand
     f::Any
     args::Vector{ColumnOperand}
@@ -20,19 +25,46 @@ end
 # and its argument types specialize; there is no formula-specific row loop.
 struct ColumnProgram <: Function
     root::ColumnCall
+    reader::Union{Nothing,Function}
 end
 
-(p::ColumnProgram)(xs...) = evaluate_column(p.root, Any[xs...])
+(p::ColumnProgram)(xs...) = evaluate_column(p.root, Any[xs...], p)
 
-evaluate_column(x::ColumnInput, xs) = xs[x.index]
-evaluate_column(x::ColumnLiteral, xs) = x.value
-function evaluate_column(x::ColumnCall, xs)
-    args = Any[evaluate_column(arg, xs) for arg in x.args]
-    x.rowwise ? broadcast(x.f, args...) : x.f(args...)
+evaluate_column(x::ColumnInput, xs, p) = xs[x.index]
+evaluate_column(x::ColumnLiteral, xs, p) = x.value
+evaluate_column(x::ColumnRead, xs, p::ColumnProgram) = p.reader(x.index)
+function evaluate_column(x::ColumnCall, xs, p::ColumnProgram)
+    f = x.f isa ColumnRead ? p.reader(x.f.index) : x.f
+    if length(x.args) == 1
+        a = evaluate_column(x.args[1], xs, p)
+        return x.rowwise ? broadcast(f, a) : f(a)
+    elseif length(x.args) == 2
+        a = evaluate_column(x.args[1], xs, p)
+        b = evaluate_column(x.args[2], xs, p)
+        return x.rowwise ? broadcast(f, a, b) : f(a, b)
+    end
+    args = Any[evaluate_column(arg, xs, p) for arg in x.args]
+    x.f === query_compare && return compare_column(args)
+    x.rowwise ? broadcast(f, args...) : f(args...)
 end
 
-# Compile only the closed subset of the already-lowered expression. In
-# particular, don't evaluate interpolations, user functions or keyword arguments.
+const BaseComparison = Union{map(op -> typeof(getfield(Base, op)), comparisons)...}
+
+# A filter mask discards missing values. Reuse it only for complete inputs.
+function compare_column(args)
+    op, col, bound = args
+    if op[] isa BaseComparison && col isa Union{Vector{Int64},Vector{Float64},Vector{UInt32}} &&
+       bound isa Union{Int64,Float64} && comparison_present(bound) &&
+       !isempty(col) && all(comparison_present, col)
+        mask = trues(length(col))
+        apply_column_filter!(mask, LiteralFilter(op[], bound), col)
+        return mask
+    end
+    broadcast(query_compare, op, col, bound)
+end
+
+# Closed programs embed checked constants. Open programs store only slot indices,
+# so captured locals and shadowed operators can change between groups.
 function column_operand(x, inputs, bindings)
     if x isa Symbol
         i = findfirst(==(x), inputs)
@@ -43,7 +75,9 @@ function column_operand(x, inputs, bindings)
         return ColumnLiteral(x)
     elseif Meta.isexpr(x, :escape, 1)
         name = x.args[1]
-        name isa Symbol && name in (:missing, :nothing, :NaN, :Inf) || return nothing
+        name isa Symbol || return nothing
+        bindings isa Vector && return column_read!(bindings, x)
+        name in (:missing, :nothing, :NaN, :Inf) || return nothing
         return ColumnLiteral(column_binding!(bindings, name))
     elseif !Meta.isexpr(x, :call) || isempty(x.args)
         return nothing
@@ -54,6 +88,17 @@ function column_operand(x, inputs, bindings)
     if rowwise
         isempty(args) && return nothing
         f = popfirst!(args)
+    end
+    if bindings isa Vector && Meta.isexpr(f, :escape, 1)
+        name = only(f.args)
+        # Dotted operators rely on Julia's broadcast lowering, not a binding named .+.
+        if name isa Symbol
+            startswith(String(name), '.') && return nothing
+        elseif !(Meta.isexpr(name, :., 2) && name.args[2] isa QuoteNode)
+            return nothing
+        end
+        f = column_read!(bindings, f)
+    elseif rowwise
         if Meta.isexpr(f, :escape, 1)
             name = f.args[1]
             name isa Symbol && name in row_calls || return nothing
@@ -72,8 +117,8 @@ function column_operand(x, inputs, bindings)
     elseif f === :Ref && length(args) == 1 && Meta.isexpr(args[1], :escape, 1)
         name = args[1].args[1]
         name isa Symbol && name in comparisons || return nothing
-        op = column_binding!(bindings, name)
-        return ColumnCall(Ref, ColumnOperand[ColumnLiteral(op)], false)
+        op = bindings isa Vector ? column_read!(bindings, only(args)) : ColumnLiteral(column_binding!(bindings, name))
+        return ColumnCall(Ref, ColumnOperand[op], false)
     else
         return nothing
     end
@@ -87,16 +132,40 @@ function column_operand(x, inputs, bindings)
     ColumnCall(f, operands, rowwise)
 end
 
+function column_read!(readers, x)
+    i = findfirst(==(x), readers)
+    isnothing(i) || return ColumnRead(i)
+    push!(readers, x)
+    ColumnRead(length(readers))
+end
+
 function column_binding!(bindings, name)
     f = name === :mean ? statistics_mean : getfield(Base, name)
     bindings[name] = f
 end
 
-function column_program(body, inputs, fallback, kernel=nothing)
+function column_program(body, inputs, fallback, kernel=nothing; summary=false)
     bindings = Dict{Symbol,Any}()
     root = column_operand(body, inputs, bindings)
-    root isa ColumnCall || return fallback
-    program = QuoteNode(isnothing(kernel) ? ColumnProgram(root) : kernel)
+    if !(root isa ColumnCall)
+        # Keep plain UDFs callable directly. Post-reduction arithmetic may read
+        # captured values (e.g. minimum(t) - !!offset) once per group.
+        summary && !is_call(body, :broadcast) && return fallback
+        readers = Expr[]
+        root = column_operand(body, inputs, readers)
+        root isa ColumnCall || return fallback
+        # Grouped reductions may inspect a binding once for the whole column.
+        # A qualified lookup can run arbitrary getproperty code.
+        summary && any(r -> !(only(r.args) isa Symbol), readers) && return fallback
+        # One lazy lookup per expression, regardless of how many names it reads.
+        slot = gensym(:slot)
+        lookup = last(readers)
+        for i in length(readers)-1:-1:1
+            lookup = :($slot === $i ? $(readers[i]) : $lookup)
+        end
+        return :($ColumnProgram($(QuoteNode(root)), $slot -> $lookup))
+    end
+    program = QuoteNode(isnothing(kernel) ? ColumnProgram(root, nothing) : kernel)
     isempty(bindings) && return program
     # Only constant caller bindings can be baked into a program. A captured
     # local may change between mutations or groups, even if its value matches now.

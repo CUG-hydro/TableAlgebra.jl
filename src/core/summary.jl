@@ -1,3 +1,6 @@
+# Both scalar and fused numeric reductions drop missing and NaN, not infinities.
+skip_na(v, na_rm::Bool) = na_rm && (ismissing(v) || isnan(v))
+
 # Even the longest Julia vector of Int64 fits in an Int128 accumulator.
 function integer_total(x, na_rm)
     total = Int128(0)
@@ -214,7 +217,8 @@ function run_plan(df::AbstractDataFrame, inputs, steps, outputs; native=true)
     end
     backend = BACKEND[]
     backend === nothing && error("native execution disabled; load TidyPolars or use @dplyr julia_only=true")
-    getfield(backend, :run)(df, inputs, steps, outputs)
+    # Keep the dynamically loaded backend's Any out of downstream verbs.
+    getfield(backend, :run)(df, inputs, steps, outputs)::DataFrame
 end
 
 function run_julia(df, inputs, steps, outputs)

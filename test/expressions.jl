@@ -58,6 +58,42 @@ end
     @test calls == [3]
 end
 
+@testset "late-bound column expressions" begin
+    df = DataFrame(g=[1, 1, 2], x=[1, 3, 5])
+    offset = 1
+    shift(x, n) = x + n
+    expr = @test_expression shift.(Base.abs.(x - 2), !!offset)
+    @test expr.f isa TableAlgebra.ColumnProgram
+    @test expr(df.x) == [2, 2, 4]
+    offset = 3
+    @test expr(df.x) == [4, 4, 6]
+
+    # Read the function before its arguments, and the bound after the callback.
+    let op = (+), limit = 0
+        function advance(x)
+            op = (-)
+            limit += 1
+            sum(x)
+        end
+        result = @dplyr df |> group_by(g) |> mutate(y=op(advance(x), !!limit)) |> ungroup()
+        @test result.y == [5, 5, 3]
+        @test limit == 2
+    end
+    threshold = 1.0
+    above = @test_expression x > !!threshold
+    for x in ([1, 2], [1.0, NaN], [missing, 2.0], Float64[])
+        @test isequal(above(x), broadcast(query_compare, Ref(>), x, threshold))
+    end
+    threshold = NaN
+    @test all(ismissing, above(df.x))
+    calls = Int[]
+    bound() = (push!(calls, 1); 2)
+    deferred = @test_expression x + !!bound()
+    @test isempty(calls)
+    @test deferred(df.x) == [3, 5, 7]
+    @test calls == [1]
+end
+
 @testset "consecutive mutations" begin
     copies = 2048
     df = repeat(DataFrame(g=[1, 2, 1], x=[2, 4, 6], y=[3, 1, 2]), copies)
@@ -115,6 +151,18 @@ struct FilterRank <: Real
 end
 
 Base.:(==)(x::FilterRank, y::FilterRank) = x.rank == y.rank ? missing : x.rank > y.rank
+
+@testset "external filter bounds" begin
+    df = DataFrame(x=[missing, NaN, 1.0, 2.0], id=1:4)
+    above(d, limit) = @dplyr d |> filter(x > !!limit)
+    @test above(df, 1).id == [4]
+    @test above(df, 0.5).id == [3, 4]
+    @test isempty(above(df, NaN))
+    @test above(df, [0, 0, 0, 2]).id == [3]
+    let (>) = (<), limit = 2
+        @test (@dplyr df filter(x > !!limit)).id == [3]
+    end
+end
 
 @testset "column-to-column filters" begin
     k = Int64(1) << 53

@@ -83,13 +83,13 @@ TableAlgebra.jl 以 R dplyr 为语义基准，保留 Julia 的 `@dplyr` 语法�
 
 **已实现的表动词**（与 R dplyr 的差异见[功能测试覆盖表](../tests/testthat/COVERAGE.md)）
 
-| 功能 | `@dplyr` 动词 |
-|---|---|
-| 行列操作 | `select`、`rename`、`rename_with`、`relocate`、`pull`、`filter`、`arrange`、`distinct`、`head`、`slice`、`slice_head`、`slice_tail`、`slice_min`、`slice_max`、`slice_sample` |
-| 变换和分组 | `mutate`、`transmute`、`group_by`、`ungroup`、`summarise`、`summarize`、`count`、`tally` |
-| 连接和追加 | `left_join`、`right_join`、`inner_join`、`full_join`、`semi_join`、`anti_join`、`bind_rows`、`bind_cols` |
-| 结构和缺测 | `pivot_longer`、`pivot_wider`、`nest`、`unnest_longer`、`unnest_wider`、`separate`、`separate_rows`、`unite`、`drop_missing`、`fill_missing` |
-| 查看和清理 | `summary`、`glimpse`、`clean_names` |
+| 功能       | `@dplyr` 动词                                                                                                                                                                 |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 行列操作   | `select`、`rename`、`rename_with`、`relocate`、`pull`、`filter`、`arrange`、`distinct`、`head`、`slice`、`slice_head`、`slice_tail`、`slice_min`、`slice_max`、`slice_sample` |
+| 变换和分组 | `mutate`、`transmute`、`group_by`、`ungroup`、`summarise`、`summarize`、`count`、`tally`                                                                                      |
+| 连接和追加 | `left_join`、`right_join`、`inner_join`、`full_join`、`semi_join`、`anti_join`、`bind_rows`、`bind_cols`                                                                      |
+| 结构和缺测 | `pivot_longer`、`pivot_wider`、`nest`、`unnest_longer`、`unnest_wider`、`separate`、`separate_rows`、`unite`、`drop_missing`、`fill_missing`                                  |
+| 查看和清理 | `summary`、`glimpse`、`clean_names`                                                                                                                                           |
 
 ```julia
 sites = DataFrame(site=["A", "B"], basin=["north", "south"])
@@ -107,10 +107,10 @@ sites = DataFrame(site=["A", "B"], basin=["north", "south"])
 
 **待对齐 R dplyr**
 
-| 能力 | 当前状态 |
-|---|---|
-| `across` 多函数 | 每次只接受一个函数；可在同一动词内写多个 `across`，分别指定输出名。 |
-| 连接重名列 | 同名非键列按 DataFrames 规则加后缀，不采用 R dplyr 的默认 `.x` / `.y` 后缀。 |
+| 能力            | 当前状态                                                                     |
+| --------------- | ---------------------------------------------------------------------------- |
+| `across` 多函数 | 每次只接受一个函数；可在同一动词内写多个 `across`，分别指定输出名。          |
+| 连接重名列      | 同名非键列按 DataFrames 规则加后缀，不采用 R dplyr 的默认 `.x` / `.y` 后缀。 |
 
 **与 TidierData 的接口差异。** 不复刻逐动词宏、重导出、自动向量化或 `TidierData_set`；普通 Julia 函数用 `f.(x)` 逐元素调用，`f(x)` 接收整列。TidierData 的 `_by` 是其临时分组写法，本项目只在 `nest` 中接受这一拼法。
 
@@ -156,33 +156,3 @@ Julia 1.10 及以上，在 Julia REPL 中运行：
 using Pkg; Pkg.add(url="https://github.com/CUG-hydro/dplyr.rs.git", subdir="julia")
 using TableAlgebra
 ```
-
-不需要原生库。可选加速包 TidyPolars 单独安装：
-
-```julia
-using Pkg; Pkg.add(url="https://github.com/CUG-hydro/dplyr.rs.git", subdir="TidyPolars")
-```
-
-首次加载 TidyPolars 时，Julia 根据本机架构自动下载、校验并缓存配套的动态库，无需安装 Rust 或 R。两个包均未注册到 General；若运行示例，请另行执行 `Pkg.add("DataFrames")`。
-
-| 系统 | 预编译库（ABI 3） |
-|---|---|
-| Windows | x86_64 |
-| macOS | ARM64（Apple Silicon） |
-| Linux（Ubuntu 22.04 或兼容的 glibc 系统） | x86_64、ARM64 |
-
-也可从 [GitHub Releases](https://github.com/CUG-hydro/dplyr.rs/releases) 下载对应平台的完整包，解压后执行 `Pkg.develop(path="/解压目录/dplyr-jl")` 并保留该目录。
-
-### 源码编译
-
-安装 Rust 后，在仓库根目录运行：
-
-```sh
-julia TidyPolars/deps/compile.jl
-julia --project=julia -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
-julia --project=julia julia/examples/analysis.jl
-```
-
-`TidyPolars/deps/compile.jl` 用 Cargo 构建本平台的动态库，仅需构建一次；已有动态库时可用 `DPLYR_JL_LIBRARY` 指定绝对路径，跳过构建。运行脚本时不调用 Cargo。两个包的测试入口分别为 `julia --project=julia -e 'using Pkg; Pkg.test()'` 与 `julia --project=TidyPolars -e 'using Pkg; Pkg.develop(path="julia"); Pkg.test()'`；参见[性能对照](../bench/README.md)。
-
-发布维护：`main` 和 PR 的 Linux CI 使用 Julia 最新稳定版运行完整测试。`julia-v*` 标签触发四个平台的编译、动态库入口检查和打包，仅在汇总阶段使用 Julia 标准库生成安装清单。发布完成后，将同一 Release 的 `Artifacts.toml` 更新到 `TidyPolars/Artifacts.toml` 并提交，后续通过 `Pkg` 安装的用户才会使用新库。新版动态库统一使用 `dplyr_` 前缀；若修改 ABI，须同步更新 Rust 返回的版本号、Julia 的 `ABI_VERSION` 和打包检查。

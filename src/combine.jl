@@ -81,7 +81,7 @@ function join_table(table, other, verb; by=nothing, na_matches=:na, makeunique::
         order = verb === :right_join ? :right : :left
         join(lhs, rhs; on=by, matchmissing, makeunique, order)
     end
-    regroup_like(out, table)
+    regroup_like(out::DataFrame, table)
 end
 
 @noinline function unique_right_join(lhs::DataFrame, rhs::DataFrame, key::Symbol, verb=:inner_join)

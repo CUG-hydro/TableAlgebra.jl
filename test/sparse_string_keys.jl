@@ -24,7 +24,7 @@ end
         @test isequal(sorted[codes], v)
     end
 
-    encoded = group_key(keys)
+    encoded = @inferred group_key(keys)
     expected = copy(keys)
     keys[1] = "changed"
     @test collect(encoded) == expected

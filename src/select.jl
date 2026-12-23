@@ -200,5 +200,6 @@ function select_table(table, specs, borrow)
         cols = plain && df isa DataFrame ? names : projection
         select(df, cols; copycols=!borrow)
     end
+    table isa DataFrame && return out::DataFrame
     regroup(out, outkeys, drop_policy(table))
 end

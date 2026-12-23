@@ -54,12 +54,10 @@ function (r::AcrossReduction)(x)
     value = op === :minimum ? Inf : op === :maximum ? -Inf : 0.0
     count = 0
     for v in x
-        if ismissing(v) || isnan(v)
-            r.na_rm && continue
-            # Sum returns the first NA/NaN; the other reductions give missing precedence.
-            ismissing(v) && return missing
-            op === :sum && return NaN
-        end
+        skip_na(v, r.na_rm) && continue
+        # Sum returns the first NA/NaN; the other reductions give missing precedence.
+        ismissing(v) && return missing
+        op === :sum && isnan(v) && return NaN
         y = Float64(v)
         value = op === :minimum ? min(value, y) : op === :maximum ? max(value, y) : value + y
         count += 1
@@ -81,6 +79,7 @@ end
 
 function grouped_reductions(df, keys, mutations, outputs, native)
     isempty(keys) && return nothing
+    all(is_reduction, mutations) || return nothing
     type_of(col) = Base.nonmissingtype(eltype(df[!, col]))
     all(k -> type_of(k) in (String, Int64), keys) || return nothing
     inputs = copy(keys)
@@ -88,8 +87,11 @@ function grouped_reductions(df, keys, mutations, outputs, native)
     for m in mutations
         if isnothing(m.f)
             push!(steps, Step(13))
-        elseif m.f isa AcrossReduction && type_of(only(m.inputs)) in (Int64, Float64)
+        else
             col = only(m.inputs)
+            T = type_of(col)
+            T in (Int64, Float32, Float64) || return nothing
+            T === Float32 && (native = false)
             idx = findfirst(==(col), inputs)
             if isnothing(idx)
                 push!(inputs, col)
@@ -97,8 +99,6 @@ function grouped_reductions(df, keys, mutations, outputs, native)
             end
             op = findfirst(==(m.f.op), reductions)
             push!(steps, Step(13 + op, idx - 1, m.f.na_rm))
-        else
-            return nothing
         end
     end
     names = vcat(keys, outputs)
@@ -117,54 +117,50 @@ function across_summarise(df, keys, operations; temporary=false, native=true)
     summarise_mutations(df, keys, mutations, temporary, native)
 end
 
-# DataFrames expands the two named fields into the requested output columns.
-struct PairedReduction <: Function
-    first::Symbol
+function summary_specs(df, mutations)
+    Pair[isnothing(m.f) ? nrow => m.name : mutation_source(df, m, AcrossScalar(m)) for m in mutations]
 end
 
-function (r::PairedReduction)(x)
-    if r.first in (:minimum, :maximum)
-        lo, hi = extrema(x)
-        a, b = Float64(lo), Float64(hi)
-    else
-        a = AcrossReduction(:sum, false)(x)
-        b = Float64(a) / length(x)
-    end
-    r.first in (:minimum, :sum) ? (a=a, b=b) : (a=b, b=a)
-end
+reduction(m::Mutation) = m.f::AcrossReduction
+same_reduction_input(a::Mutation, b::Mutation) =
+    b.f isa AcrossReduction && a.inputs == b.inputs && a.f.na_rm == b.f.na_rm
 
-function paired_reduction(df, a, b)
-    a.f isa AcrossReduction && b.f isa AcrossReduction || return nothing
-    a.inputs == b.inputs && !a.f.na_rm && !b.f.na_rm || return nothing
-    ops = (a.f.op, b.f.op)
-    ops in ((:minimum, :maximum), (:maximum, :minimum), (:sum, :mean), (:mean, :sum)) || return nothing
-    df[!, only(a.inputs)] isa Union{Vector{Int64},Vector{Float64}} || return nothing
-    a.inputs => PairedReduction(a.f.op) => [a.name, b.name]
-end
+is_reduction(m::Mutation) = isnothing(m.f) || m.f isa AcrossReduction
+is_kernel(m::Mutation) = is_reduction(m) || m.f isa ColumnProgram
 
-function summary_specs(df, mutations, grouped)
-    # Single-output transforms can carry column metadata through a same-name result.
-    can_pair = grouped && isempty(colmetadatakeys(df))
-    specs = Pair[]
+# Keep output order: a callback may replace the input of a later reduction.
+# Standard kernels read the same row views as DataFrames' scalar callbacks.
+function mixed_summary(df, keys, groups, mutations, outputs)
+    rows = group_row_views(groups)
+    out = gather_rows(df, first.(rows), keys)
     i = 1
     while i <= length(mutations)
         m = mutations[i]
-        # A callback can replace a later input column, invalidating its storage type.
-        can_pair &= isnothing(m.f) || m.f isa AcrossReduction
-        pair = can_pair && i < length(mutations) ? paired_reduction(df, m, mutations[i+1]) : nothing
-        if isnothing(pair)
-            push!(specs, isnothing(m.f) ? nrow => m.name : mutation_source(df, m, AcrossScalar(m)))
-            i += 1
+        if isnothing(m.f)
+            out[!, m.name] = UInt32.(length.(rows))
+        elseif m.f isa AcrossReduction
+            i = reduce_column!(out, df[!, only(m.inputs)], rows, mutations, outputs, i)
+            continue
+        elseif m.f isa ColumnProgram && (result = reduce_program(m, df, rows)) !== nothing
+            out[!, m.name] = result
         else
-            push!(specs, pair)
-            i += 2
+            # Batch remaining callbacks, preserving type widening and Ref cells.
+            j = something(findnext(is_kernel, mutations, i + 1), length(mutations) + 1)
+            specs = summary_specs(df, @view(mutations[i:j-1]))
+            values = combine(groups, specs; keepkeys=false, threads=false)
+            for name in propertynames(values)
+                out[!, name] = values[!, name]
+            end
+            i = j
+            continue
         end
+        i += 1
     end
-    specs
+    out
 end
 
 function summarise_mutations(source, keys, mutations::Vector{Mutation}, temporary, native=true)
-    df = source isa GroupedDataFrame ? parent(source) : source
+    df = group_source(source)
     outputs = [m.name for m in mutations]
     allunique(outputs) || throw(ArgumentError("duplicate summary output names"))
     temporary || isdisjoint(keys, outputs) || throw(ArgumentError("summary output conflicts with a grouping column"))
@@ -195,9 +191,14 @@ function summarise_mutations(source, keys, mutations::Vector{Mutation}, temporar
     else
         isempty(by) ? df : groupby(table, by; sort=!temporary)
     end
-    specs = summary_specs(df, mutations, !isempty(keys))
+    if groups isa GroupedDataFrame && df isa DataFrame && isempty(colmetadatakeys(df)) &&
+       isdisjoint(keys, outputs) && any(is_kernel, mutations)
+        return mixed_summary(df, keys, groups, mutations, outputs)
+    end
+    specs = summary_specs(df, mutations)
     out = if by === keys && isdisjoint(keys, outputs)
-        combine(groups, specs; threads=false)
+        # Dynamic callback specs obscure combine's concrete result from later verbs.
+        combine(groups, specs; threads=false)::DataFrame
     else
         # Take original key values from each group's first row, even for a view.
         rows = zeros(Int, length(groups))
@@ -230,19 +231,24 @@ function across_options(options)
     result
 end
 
+# Keep an omitted keyword distinct from explicit false for user-defined functions.
+function across_na_rm(f, options)
+    outer = get(options, :na_rm, nothing)
+    Meta.isexpr(f, :call) || return outer
+    args = ordered_args(f)
+    isempty(args) && return outer
+    inner = parse_na_rm(args)
+    isnothing(outer) && !isnothing(inner) || throw(ArgumentError("expected one na_rm option for $(first(f.args))"))
+    inner
+end
+
 function across_function(f, options, verb)
-    # A reduction can also be written as sum(na_rm=true), without a column argument.
     name = Meta.isexpr(f, :call) ? first(f.args) : f
     if name in reductions && (verb === :summarise || haskey(options, :na_rm) || name !== f)
-        if name !== f
-            nested = across_options(ordered_args(f))
-            all(==(:na_rm), keys(nested)) && isdisjoint(keys(options), keys(nested)) ||
-                throw(ArgumentError("expected one na_rm option for $name"))
-            merge!(options, nested)
-        end
-        reduction = :(AcrossReduction($(QuoteNode(name)), $(get(options, :na_rm, false))))
+        na_rm = across_na_rm(f, options)
+        reduction = :(AcrossReduction($(QuoteNode(name)), $(something(na_rm, false))))
         f = esc(name)
-        fallback = haskey(options, :na_rm) ? :(x -> $f(x; na_rm=$(options[:na_rm]))) : f
+        fallback = isnothing(na_rm) ? f : :(x -> $f(x; na_rm=$na_rm))
         return :($(builtin_binding(name)) ? $reduction : $fallback)
     end
     haskey(options, :na_rm) && throw(ArgumentError("na_rm requires a built-in reduction"))
@@ -272,21 +278,14 @@ function across_summary_assignment(arg)
         op = first(rhs.args)
         args = ordered_args(rhs)
         cols = filter(x -> !Meta.isexpr(x, :kw), args)
-        length(cols) == 1 && only(cols) isa Symbol || return mutation(arg)
-        na_rm = nothing
-        for opt in args
-            Meta.isexpr(opt, :kw) || continue
-            key, value = opt.args
-            key === :names && throw(ArgumentError("names is only supported inside across"))
-            key === :na_rm || return mutation(arg)
-            isnothing(na_rm) && value isa Bool || throw(ArgumentError("invalid or repeated across option: $opt"))
-            na_rm = value
-        end
+        length(cols) == 1 && only(cols) isa Symbol || return mutation(arg; summary=true)
+        na_rm = parse_na_rm(opt for opt in args if Meta.isexpr(opt, :kw))
+        isnothing(na_rm) && return mutation(arg; summary=true)
         builtin = :(Mutation($(QuoteNode(name)), $(QuoteNode(Symbol[only(cols)])),
-                             AcrossReduction($(QuoteNode(op)), $(something(na_rm, false))), false))
+                             AcrossReduction($(QuoteNode(op)), $na_rm), false))
         return :($(builtin_binding(op)) ? $builtin : $(mutation(arg)))
     end
-    mutation(arg)
+    mutation(arg; summary=true)
 end
 
 function across_expr(df_expr, keys_expr, verb::Symbol, args; temporary=false, native=true)

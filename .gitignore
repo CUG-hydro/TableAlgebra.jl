@@ -12,3 +12,4 @@ __pycache__/
 Manifest.toml
 
 sysimage
+*.svg

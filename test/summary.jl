@@ -1,4 +1,5 @@
 using Test, DataFrames, TableAlgebra
+using Dates: DateTime, Hour
 using Statistics: quantile
 
 @testset "Single-table summaries" begin
@@ -204,6 +205,8 @@ end
     @test TableAlgebra.partition_rows(d, [:site]; sort=true) == ([2, 4, 1, 3, 5], [1:2, 3:4, 5:5])
     expected = DataFrame(site=[1, 2, 3], total=[40, 60, 15], avg=[20., 30., 15.], peak=[30., 40., 15.])
     @test TableAlgebra.run_julia(d, p...) == expected
+    d.Q = Float32.(d.Q)
+    @test TableAlgebra.run_julia(d, p...) == expected
 end
 
 @testset "Julia-only grouped reduction semantics" begin
@@ -221,6 +224,36 @@ end
     pure = @dplyr julia_only=true zero_keys |> group_by(k) |> summarise(rows=n(), total=sum(x))
     @test isequal(native, pure)
     @test isequal(pure, DataFrame(k=[-0.0], rows=UInt32[2], total=[3]))
+end
+
+@testset "Grouped reductions agree with separate summaries" begin
+    for T in (Float32, Float64)
+        x = Union{Missing,T}[NaN, missing, missing, NaN, 0., -0., -0., 0., NaN, 2, 4]
+        for values in (x, coalesce.(x, T(NaN)))
+            d = DataFrame(k=[1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5], x=values)
+            got = @dplyr julia_only=true d |> group_by(k) |>
+                summarise(raw=sum(x), m=mean(x), s=sum(x, na_rm=true), avg=mean(x, na_rm=true),
+                          lo=minimum(x, na_rm=true), hi=maximum(x, na_rm=true))
+
+            g = groupby(d, :k; sort=true)
+            ref = @dplyr g summarise(raw=sum(x))
+            ref.m = (@dplyr g summarise(m=mean(x))).m
+            ref.s = (@dplyr g summarise(s=sum(x, na_rm=true))).s
+            ref.avg = (@dplyr g summarise(avg=mean(x, na_rm=true))).avg
+            ref.lo = (@dplyr g summarise(lo=minimum(x, na_rm=true))).lo
+            ref.hi = (@dplyr g summarise(hi=maximum(x, na_rm=true))).hi
+            @test isequal(got, ref)
+            @test eltype.(eachcol(got)) == eltype.(eachcol(ref))
+        end
+    end
+
+    # Only a requested, nonmissing sum must fit in Int64.
+    d = DataFrame(k=[1, 1, 1, 2, 2, 2], x=[2^53, 1, -2^53, typemax(Int64), 1, missing])
+    got = @dplyr julia_only=true d |> group_by(k) |> summarise(s=sum(x), m=mean(x, na_rm=true))
+    @test isequal(got.s, [1, missing]) && eltype(got.s) === Union{Missing,Int64}
+    @test got.m == [1/3, 2.0^62]
+    @test_throws OverflowError @dplyr julia_only=true d |> group_by(k) |>
+        summarise(s=sum(x, na_rm=true), m=mean(x, na_rm=true))
 end
 
 @testset "Julia-only shared group partition" begin
@@ -296,22 +329,78 @@ end
     changed = @dplyr d |> group_by(k) |> summarise(t=replace_x(k), lo=minimum(x), hi=maximum(x))
     @test ismissing(only(changed.lo)) && ismissing(only(changed.hi))
 
+    d = DataFrame(k=[1, 1], x=[1., 2.])
+    shift(x) = (x .+= 10; first(x))
+    changed = @dplyr d |> group_by(k) |> summarise(s=sum(x), t=shift(x), m=mean(x))
+    @test changed == DataFrame(k=[1], s=[3.], t=[11.], m=[11.5])
+
     labeled = DataFrame(k=[1, 1], x=[1, 2])
     colmetadata!(labeled, :x, "label", "value"; style=:note)
     result = @dplyr labeled |> group_by(k) |> summarise(x=minimum(x), hi=maximum(x), t=first(k))
     @test colmetadata(result, :x, "label") == "value"
 end
 
+@testset "Mixed grouped reductions with external offsets" begin
+    origin, step, offset = DateTime(2020), Hour(1), 0.5
+    for T in (Float32, Float64)
+        d = DataFrame(k=[2, 1, 2, 1, 2], x=Union{Missing,T}[missing, 5, 2, 3, NaN],
+                      y=T[6, 3, 8, 1, 5], t=origin .+ Hour.([4, 3, 8, 1, 6]))
+        calls = T[]
+        change(y) = (push!(calls, first(y)); last(y) - first(y))
+        got = @dplyr d |> group_by(k) |>
+            summarise(raw=sum(x), total=sum(x, na_rm=true), avg=mean(x, na_rm=true),
+                      lo=minimum(t) - !!step, hi=maximum(t) + !!step, delta=change(y),
+                      shifted=sum(y) + !!offset, lower=minimum(y) - !!offset, rows=n())
+        expected = DataFrame(k=[1, 2], raw=[8., missing], total=[8., 2.], avg=[4., 2.],
+                             lo=[origin, origin + Hour(3)], hi=origin .+ Hour.([4, 9]),
+                             delta=T[-2, -1], shifted=[4.5, 19.5], lower=[0.5, 4.5], rows=UInt32[2, 3])
+        @test isequal(got, expected)
+        @test eltype.(eachcol(got)) == eltype.(eachcol(expected))
+        @test calls == [3, 6]
+    end
+end
+
+@testset "Arithmetic after grouped reductions" begin
+    d = DataFrame(k=[2, 1, 2, 1], x=[5, 2, 9, 3], y=Float32[1, 4, 2, 8])
+    shift = 1
+    got = @dplyr d |> group_by(k) |>
+        summarise(lo=minimum(x) - !!shift, range=maximum(x) - minimum(x),
+                  twice=2 * sum(y), ratio=sum(y) / maximum(x))
+    @test got == DataFrame(k=[1, 2], lo=[1, 4], range=[1, 4], twice=[24, 6], ratio=[4, 1f0/3])
+    @test eltype.(eachcol(got)) == [Int, Int, Int, Float32, Float32]
+
+    # Resolve a bound and the input column after preceding callbacks have run.
+    function change(x)
+        shift += 1
+        d[!, :y] = [1, 4, missing, 8]
+        first(x)
+    end
+    got = @dplyr d |> group_by(k) |>
+        summarise(a=change(x), b=maximum(x) + !!shift, c=sum(y) + !!shift, n=n())
+    @test isequal(got, DataFrame(k=[1, 2], a=[2, 5], b=[6, 12], c=[15, missing], n=UInt32[2, 2]))
+
+    # Shadowed reductions can rebind a scalar between groups.
+    let minimum = x -> (shift += 1; first(x))
+        out = @dplyr d |> group_by(k) |> summarise(a=minimum(x) + !!shift, n=n())
+        @test out.a == [6, 10]
+    end
+end
+
 @testset "Scalar summaries over fresh and external groups" begin
     df = DataFrame(k=[2, 1, 2, 1], x=[10, 20, 30, 40])
     calls = Int[]
     f(x) = (push!(calls, first(x)); sum(x))
-    got = @dplyr df |> group_by(k) |> summarise(s=f(x), rows=n())
+    # Downstream verbs need a concrete table even when a callback computes a column.
+    by_key(d) = @dplyr d |> group_by(k) |> summarise(s=f(x), rows=n())
+    got = @inferred by_key(df)
     @test got == DataFrame(k=[1, 2], s=[60, 40], rows=UInt32[2, 2])
     @test calls == [20, 10]
     subset = groupby(df, :k; sort=true)[[2]]
     @test (@dplyr subset summarise(s=f(x))) == DataFrame(k=[2], s=[40])
     @test (@dplyr subset |> group_by(k) |> summarise(s=f(x))) == DataFrame(k=[2], s=[40])
+    # A new grouping covers only the selected rows, even for compound summaries.
+    @test (@dplyr subset |> group_by(k) |> summarise(s=sum(x) + 1)) == DataFrame(k=[2], s=[41])
+    @test (@dplyr subset |> group_by() |> summarise(s=sum(x) + 1)) == DataFrame(s=[41])
     # Resolving the callable can mutate the keys before the second grouping.
     resolve() = (df.k .= 1; f)
     @test (@dplyr df |> group_by(k) |> summarise(s=resolve()(x))) == DataFrame(k=[1], s=[100])

@@ -6,6 +6,10 @@ const row_calls = (:+, :-, :*, :/, :^, :%, :!, :&, :|, :abs, :abs2, :sqrt, :log,
 
 const column_constants = (:missing, :nothing, :NaN, :Inf)
 
+# Lowered arguments mix symbols, literals and expressions. Do not specialize
+# the collector on which kind happens to come first.
+column_arguments(args, bind) = Any[column_expression(x, bind) for x in args]
+
 function column_expression(x, bind)
     if x isa Symbol
         x in column_constants && return esc(x)
@@ -25,7 +29,7 @@ function column_expression(x, bind)
             for arg in Iterators.reverse(args)
                 is_call(arg, :(=>)) && length(arg.args) == 3 ||
                     throw(ArgumentError("case_when expects condition => value"))
-                a, b = map(x -> column_expression(x, bind), arg.args[2:end])
+                a, b = column_expression(arg.args[2], bind), column_expression(arg.args[3], bind)
                 out = :(broadcast(case_pick, $a, $b, $out))
             end
             return out
@@ -33,7 +37,7 @@ function column_expression(x, bind)
             a, b = column_expression(args[1], bind), column_expression(args[2], bind)
             return :(broadcast(query_compare, Ref($(esc(f))), $a, $b))
         elseif f in (:in, :∈, :∉) && length(args) == 2
-            a, b = map(x -> column_expression(x, bind), args)
+            a, b = column_expression(args[1], bind), column_expression(args[2], bind)
             return :(broadcast($(esc(f)), $a, Ref($b)))
         end
         # Rewrite the private argument list in place; lowered nodes need not share a type.
@@ -60,10 +64,10 @@ function column_expression(x, bind)
     elseif Meta.isexpr(x, :., 2) && Meta.isexpr(x.args[2], :tuple)
         f, args = x.args
         callable = f isa Symbol && haskey(row_helpers, f) ? getproperty(row_helpers, f) : esc(f)
-        return :(broadcast($callable, $(map(x -> column_expression(x, bind), args.args)...)))
+        return :(broadcast($callable, $(column_arguments(args.args, bind)...)))
     elseif x.head in (:&&, :||)
         f = x.head === :&& ? (&) : (|)
-        return :(broadcast($f, $(map(x -> column_expression(x, bind), x.args)...)))
+        return :(broadcast($f, $(column_arguments(x.args, bind)...)))
     elseif Meta.isexpr(x, :comparison)
         args = x.args
         pairs = [Expr(:call, args[i], args[i-1], args[i+1]) for i in 2:2:length(args)]
@@ -78,7 +82,7 @@ query_compare(op, x, y) = order_missing(x) || order_missing(y) ? missing : op(x,
 
 include("expression_program.jl")
 
-function expression_mutation(name, rhs, kernel=nothing)
+function expression_mutation(name, rhs, kernel=nothing; summary=false)
     columns, params = Symbol[], Symbol[]
     function bind(col)
         i = findfirst(==(col), columns)
@@ -96,17 +100,31 @@ function expression_mutation(name, rhs, kernel=nothing)
         body = :(let $param = $(first(params)); $body end)
     end
     fallback = Expr(:->, Expr(:tuple, params...), body)
-    f = column_program(body, params, fallback, kernel)
+    f = column_program(body, params, fallback, kernel; summary)
     :(Mutation($(QuoteNode(name)), $(QuoteNode(columns)), $f, false))
 end
 
 function table_filter_expr(table, call, args)
     isempty(args) && return table
     fallback = :(regroup_like(filter_rows(plain_table($table), group_keys($table), $(filter_conditions(args))), $table))
-    parts = filter_parts(call)
+    parts = filter_parts(call; external=true)
     if !isnothing(parts)
-        result = filter_expr(:(plain_table($table)), call)
-        return :($(builtin_binding(comparisons[first(parts)])) ? regroup_like($result, $table) : $fallback)
+        idx, col, name = parts
+        op = comparisons[idx]
+        if !(name isa Symbol)
+            result = filter_expr(:(plain_table($table)), call)
+            return :($(builtin_binding(op)) ? regroup_like($result, $table) : $fallback)
+        end
+        # Reuse the literal kernel for scalar bounds. Grouped predicates must
+        # re-read captured bindings for each group.
+        value = gensym(:bound)
+        return :(if $table isa DataFrame && $(base_filter_binding(op)) &&
+                    ($value = $(esc(name))) isa Union{Int64,Float64}
+                     f = LiteralFilter($(getfield(Base, op)), $value)
+                     filter_rows($table, Symbol[], [Mutation(:filter, $(QuoteNode([col])), f, false)])
+                 else
+                     $fallback
+                 end)
     end
     length(args) == 1 || return fallback
     condition = args[1]

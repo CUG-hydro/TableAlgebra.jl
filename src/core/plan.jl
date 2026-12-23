@@ -13,6 +13,20 @@ function ordered_args(call)
         append!(args[3:end], (args[2]::Expr).args) : args[2:end]
 end
 
+# Unknown keywords belong to the original Julia call, not a built-in reduction.
+function parse_na_rm(options)
+    na_rm = nothing
+    for opt in options
+        Meta.isexpr(opt, :kw, 2) || return nothing
+        key, value = opt.args
+        key === :names && throw(ArgumentError("names is only supported inside across"))
+        key === :na_rm || return nothing
+        isnothing(na_rm) && value isa Bool || throw(ArgumentError("invalid or repeated na_rm option: $opt"))
+        na_rm = value
+    end
+    something(na_rm, false)
+end
+
 is_external(x) = is_call(x, :!) && length(x.args) == 2 &&
                  is_call(x.args[2], :!) && length(x.args[2].args) == 2
 
@@ -77,13 +91,8 @@ function plan(block)
                 op, x = expr.args[1:2]
                 k = findfirst(==(op), reductions)
                 isnothing(k) && throw(ArgumentError("unsupported reduction: $op"))
-                na_rm = false
-                if length(expr.args) == 3
-                    opt = expr.args[3]
-                    Meta.isexpr(opt, :kw, 2) && opt.args[1] === :na_rm && opt.args[2] isa Bool ||
-                        throw(ArgumentError("expected na_rm = true or false"))
-                    na_rm = opt.args[2]
-                end
+                na_rm = parse_na_rm(@view expr.args[3:end])
+                isnothing(na_rm) && throw(ArgumentError("expected na_rm = true or false"))
                 push!(steps, Step(13+k, column(x), na_rm))
             end
         else
@@ -220,7 +229,7 @@ function post_query(table, calls, start; native=true)
     step, last_call + 1
 end
 
-function mutation(arg)
+function mutation(arg; summary=false)
     Meta.isexpr(arg, :kw, 2) && first(arg.args) isa Symbol || throw(ArgumentError("expected name = f(column, ...)"))
     name, rhs = arg.args
     rowwise = Meta.isexpr(rhs, :., 2) && Meta.isexpr(rhs.args[2], :tuple)
@@ -240,7 +249,7 @@ function mutation(arg)
             end
         end
     end
-    expression_mutation(name, rhs)
+    expression_mutation(name, rhs; summary)
 end
 
 function mutate_tail(keys, tail)
