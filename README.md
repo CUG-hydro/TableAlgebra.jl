@@ -47,6 +47,8 @@ end
 
 `filter` 可组合多个条件；条件为 `missing` 时不保留该行。表达式中的裸名称表示输入列，`!!value` 引用调用方的变量。常用运算符自动按元素计算；其他 Julia 函数用 `f(x)` 接收整列、`f.(x)` 逐元素调用。
 
+`replace_missing(x, 0)` 可在 `@dplyr` 内外使用，等价于 `coalesce.(x, 0)`。它只替换 `missing`，保留 `NaN`，不修改原列。第二个参数也可以是另一列。
+
 `summarise`（亦可写作 `summarize`）对 `Int64` 列求 `sum` 时始终按整数累加，结果为 `Int64`，仅当最终有效和超出 `Int64` 范围时抛出 `OverflowError`。默认保留 `missing`；`na_rm=true` 忽略 `missing` 和 `NaN`，没有有效值时和为零。浮点列的 `sum` 以及 `mean`、`minimum`、`maximum` 返回 `Float64`。其他 Julia 表达式每组计算一个值。
 
 若 `mutate` 与随后的 `summarise` 使用相同的普通字符串分组键，且用户函数没有读取、改写这些键，汇总可复用已有分组。各键定长且合计不超过 7 字节时，用单个整数无损表示键组合；变长、较长或含 `missing` 的键仍按原值分组。这条路径上，单列数值函数若能推断出固定的数值结果类型，可直接写入结果列；不预先试调用用户函数，也不缓存查询结果。

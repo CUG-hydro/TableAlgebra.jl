@@ -107,6 +107,22 @@ struct AliasBroadcast <: Function end
 Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}, ::Int) = x
 Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}) = reverse(x)
 
+@testset "replace_missing" begin
+    x = Union{Missing,Float64}[1, missing, NaN]
+    @test isequal(replace_missing(x, 0.0), [1.0, 0.0, NaN])
+    @test ismissing(x[2])
+    @test isequal(replace_missing(x, missing), x)
+    @test replace_missing(view(x, 1:2), [3, 4]) == [1, 4]
+    @test_throws DimensionMismatch replace_missing(x, [1, 2])
+
+    for col in (Int[], [1, 2], Union{Missing,Int}[], [1, missing], [missing, missing])
+        result = replace_missing(col, 0.5)
+        expected = coalesce.(col, 0.5)
+        @test result !== col && isequal(result, expected)
+        @test typeof(result) === typeof(expected)
+    end
+end
+
 @testset "Dense column broadcasts" begin
     calls = Int[]
     shift(x, n) = (push!(calls, x); x + n)
@@ -192,6 +208,22 @@ Base.similar(bc::DayBroadcast, ::Type{String}, dims) = Vector{Any}(undef, length
     fmt = DayFormat(Dates.DateFormat("dd").tokens, Dates.ENGLISH)
     dates = [Dates.Date(2001)]
     @test TableAlgebra.column_broadcast(Dates.format, dates, fmt) isa Vector{Any}
+end
+
+const ClockFormat = Dates.DateFormat{:clock,typeof(Dates.DateFormat("HH:MM").tokens)}
+Base.Broadcast._broadcast_getindex(::Base.RefValue{ClockFormat}, i) = Dates.ISODateFormat
+
+@testset "Calendar argument dispatch in the caller's world" begin
+    fmt = ClockFormat(Dates.DateFormat("HH:MM").tokens, Dates.ENGLISH)
+    df = DataFrame(t=[Dates.DateTime(2001, 2, 3, 4, 5)])
+    function labels()
+        result = @dplyr df mutate(label=Dates.format.(t, !!fmt))
+        result.label, Dates.format.(df.t, fmt)
+    end
+    old = Base.get_world_counter()
+    @eval Base.Broadcast._broadcast_getindex(r::Base.RefValue{ClockFormat}, i) = r[]
+    @test Base.invoke_in_world(old, labels) == (["2001-02-03"], ["2001-02-03"])
+    @test Base.invokelatest(labels) == (["04:05"], ["04:05"])
 end
 
 @testset "Unary broadcasts and calendar formats" begin

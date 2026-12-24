@@ -240,10 +240,10 @@ end
     expression_mutation(:out, :(x + !!v); summary=SummaryBindings(gensym(:reader), Expr[]))
     ints, floats = [2, 3], [2.0, 3.0]
     columns = (ints, Float32[2, 3], floats)
-    # Dotted calls and the column evaluator use different broadcast entry points.
+    # Share the broadcast loop across callers of the standalone column helper.
     for values in columns, col in (values, [first(values), missing])
         fallback = zero(eltype(values))
-        coalesce.(col, fallback)
+        replace_missing(col, fallback)
         column_broadcast(coalesce, col, fallback)
     end
     for op in (+, -, *, /), lhs in columns, rhs in columns

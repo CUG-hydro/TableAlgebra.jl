@@ -2,6 +2,14 @@ if_else(condition::Bool, yes, no, fallback=missing) = condition ? yes : no
 if_else(::Missing, yes, no, fallback=missing) = fallback
 missing_if(x, value) = isequal(order_value(x), order_value(value)) ? missing : x
 
+"""
+    replace_missing(x, value)
+
+Replace `missing` entries in a column with a scalar or corresponding values
+from another column. Equivalent to `coalesce.(x, value)`; `NaN` is preserved.
+"""
+@noinline replace_missing(x::AbstractVector, value) = coalesce.(x, value)
+
 function as_float(value)
     value isa Real && return Float64(value)
     value isa AbstractString ? something(tryparse(Float64, value), missing) : missing
