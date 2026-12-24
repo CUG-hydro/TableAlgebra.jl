@@ -79,12 +79,14 @@ function transform_program!(table, m::Mutation)
         value = grouped_value(m.f.root, cols, table)
         df[!, m.name] = value isa AbstractVector ? value : fill(value, nrow(df))
     else
-        m.f.root.rowwise && !isempty(cols) && all(c -> c isa Vector, cols) || return false
+        !isempty(cols) && all(c -> c isa Vector, cols) || return false
+        # DataFrames checks even untouched columns before calling the function.
+        m.f.root.rowwise || all(c -> c isa Union{Vector,BitVector}, eachcol(df)) || return false
         value = evaluate_column(m.f.root, cols, m.f)
         if value isa Union{Vector,BitVector} && length(value) == nrow(df) && !any(c -> c === value, cols)
             df[!, m.name] = value
         else
-            # Normalize unusual broadcast results without calling the user's function twice.
+            # Normalize results that cannot be assigned directly without calling the user's function twice.
             transform!(df, m.inputs => Returns(value) => m.name; threads=false)
         end
     end

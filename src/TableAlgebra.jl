@@ -4,7 +4,7 @@ using DataFrames: AbstractDataFrame, DataFrame, Not, groupby, groupindices, nrow
 using Dates: Dates, Date, DateTime, Period
 using PrecompileTools: @compile_workload
 
-export @dplyr, group_key, replace_missing
+export @dplyr, date_format, group_key, replace_missing
 
 # 原生后端（TidyPolars）在加载时注册；缺省时使用 Julia 执行器。
 const BACKEND = Ref{Any}(nothing)
@@ -30,6 +30,7 @@ step_float(s::Step) = reinterpret(Float64, s.value)
 include("core/plan.jl")
 include("expressions.jl")
 include("helpers.jl")
+include("Dates.jl")
 include("mutate.jl")
 include("grouped_mutate.jl")
 include("core/table.jl")

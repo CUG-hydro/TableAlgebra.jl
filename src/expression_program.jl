@@ -8,61 +8,17 @@ column_broadcast(f, args...) = broadcast(f, args...)
 column_broadcast(f::F, x::Vector, y) where F = materialize_column(Base.broadcasted(f, x, y))
 column_broadcast(f::F, x::Vector, y::AbstractArray) where F = broadcast(f, x, y)
 
-function standard_calendar_dispatch(world, @nospecialize(x), @nospecialize(fmt))
-    X, Y = typeof(x), typeof(fmt)
-    R = Base.RefValue{Y}
-    standard_method(world, Dates, Base.Broadcast.broadcastable, Tuple{Y}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast._broadcast_getindex,
-                        Tuple{R, Int}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast._broadcast_getindex,
-                        Tuple{R, CartesianIndex}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast.broadcasted,
-                        Tuple{typeof(Dates.format), X, Y}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast.broadcasted,
-                        Tuple{DefaultArrayStyle{1}, typeof(Dates.format), X, R}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast.combine_styles, Tuple{X, R})
-end
-
-function column_broadcast(f::typeof(Dates.format),
-                          x::Union{Vector{Date},Vector{DateTime}}, fmt::Dates.DateFormat)
-    @nospecialize f fmt
-    tokens = fmt.tokens
-    F = Dates.DateFormat{S,typeof(tokens)} where S
-    tokens isa Tuple{Vararg{Union{Dates.DatePart,Dates.Delim}}} && fmt isa F ||
-        return materialize_column(Base.broadcasted(f, x, fmt))
-    world = ccall(:jl_get_tls_world_age, UInt, ())
-    tls = task_local_storage()
-    key = (world, typeof(x), typeof(fmt))
-    if get(tls, standard_calendar, nothing) !== key
-        standard_calendar_dispatch(world, x, fmt) &&
-            standard_calendar(world, Tuple{typeof(x),Base.RefValue{typeof(fmt)}},
-                              eltype(x), F) ||
-            return materialize_column(Base.broadcasted(f, x, fmt))
-        tls[standard_calendar] = key
-    end
-    format_dates(x, tokens, fmt.locale)
-end
-
 # For a short column, compiling a loop for each new callback costs more than
 # dispatching per element. Only take this path for an unchanged unary broadcast.
-function standard_unary_broadcast(world, f, x::Vector)
-    T, X = typeof(f), typeof(x)
-    standard_method(world, Base.Broadcast, Base.broadcasted, Tuple{T, X}) &&
-        standard_method(world, Base.Broadcast, Base.broadcastable, Tuple{X}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast.combine_styles, Tuple{X}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast.broadcasted,
-                        Tuple{DefaultArrayStyle{1}, T, X}) &&
-        Base.Broadcast.combine_styles(x) === DefaultArrayStyle{1}()
-end
-
 function column_broadcast(@nospecialize(f), x::Vector)
     length(x) > 64 && return broadcast_vector(f, x)
-    world = ccall(:jl_get_tls_world_age, UInt, ())
-    if standard_unary_broadcast(world, f, x)
+    bc = Base.broadcasted(f, x)
+    if bc isa Broadcasted{DefaultArrayStyle{1},Nothing} &&
+       getfield(bc, :f) === f && getfield(bc, :args) === (x,)
         R = column_eltype(f, x)
         isconcretetype(R) && R !== Bool && return map_short(f, x, R)
     end
-    materialize_column(Base.broadcasted(f, x))
+    materialize_column(bc)
 end
 
 broadcast_vector(f::F, x) where F = materialize_column(Base.broadcasted(f, x))
@@ -91,64 +47,6 @@ function materialize_column(bc::Broadcasted{DefaultArrayStyle{1},Nothing})
         out[i] = length(args) == 1 ? bc.f(x[i]) : bc.f(x[i], args[2][])
     end
     out
-end
-
-# DateFormat encodes the literal pattern in its type. Dates renders from
-# tokens and locale, but extensions can dispatch on the pattern itself.
-const CalendarArgs = Tuple{Union{Vector{Date},Vector{DateTime}},Base.RefValue{<:Dates.DateFormat}}
-const CalendarBroadcast = Broadcasted{DefaultArrayStyle{1},Nothing,typeof(Dates.format),<:CalendarArgs}
-
-# Unlike methods(), this checks dispatch in the calling task's world.
-function standard_method(world, mod, f, @nospecialize(args))
-    ms = Base._methods(f, args, 1, world)
-    ms !== nothing && length(ms) == 1 && only(ms).method.module === mod
-end
-
-standard_calendar(world, @nospecialize(bc::CalendarBroadcast), D, @nospecialize(F)) =
-    standard_calendar(world, typeof(bc.args), D, F)
-
-function standard_calendar(world, @nospecialize(args), D, @nospecialize(F))
-    # copy receives instantiated axes; copyto! also sees the style erased.
-    A = Tuple{Base.OneTo{Int}}
-    C = Broadcasted{DefaultArrayStyle{1},Nothing,typeof(Dates.format),args}
-    B = Broadcasted{DefaultArrayStyle{1},A,typeof(Dates.format),args}
-    N = Broadcasted{Nothing,A,typeof(Dates.format),args}
-    standard_method(world, Base.Broadcast, Base.materialize, Tuple{C}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast.instantiate, Tuple{C}) &&
-        standard_method(world, Base.Broadcast, copy, Tuple{B}) &&
-        standard_method(world, Base.Broadcast, similar, Tuple{B,Type{String}}) &&
-        standard_method(world, Base.Broadcast, similar, Tuple{B,Type{String},A}) &&
-        standard_method(world, Base.Broadcast, copyto!, Tuple{Vector{String},B}) &&
-        standard_method(world, Base.Broadcast, copyto!, Tuple{Vector{String},N}) &&
-        standard_method(world, Base.Broadcast, Base.Broadcast.preprocess, Tuple{Vector{String},N}) &&
-        standard_method(world, Dates, Dates.format, Tuple{D,F}) &&
-        standard_method(world, Dates, Dates.format, Tuple{D,F,Int}) &&
-        standard_method(world, Dates, Dates.format, Tuple{IOBuffer,D,F})
-end
-
-Base.@nospecializeinfer @noinline function materialize_column(@nospecialize(bc::CalendarBroadcast))
-    x, ref = bc.args
-    isassigned(ref) || return Base.materialize(bc)
-    fmt = ref[]
-    tokens = fmt.tokens
-    # Keep just the last checked signature per task. New methods invalidate it.
-    tls = task_local_storage()
-    world = ccall(:jl_get_tls_world_age, UInt, ())
-    key = (world, typeof(bc), typeof(fmt))
-    if get(tls, standard_calendar, nothing) !== key
-        # Check every spelling of this layout, including the shared one.
-        F = Dates.DateFormat{S,typeof(tokens)} where S
-        fmt isa F && tokens isa Tuple{Vararg{Union{Dates.DatePart,Dates.Delim}}} &&
-            standard_calendar_dispatch(world, x, fmt) &&
-            standard_calendar(world, bc, eltype(x), F) || return Base.materialize(bc)
-        tls[standard_calendar] = key
-    end
-    format_dates(x, tokens, fmt.locale)
-end
-
-function format_dates(x, tokens::T, locale) where T
-    fmt = Dates.DateFormat{Symbol(""),T}(tokens, locale)
-    [Dates.format(d, fmt) for d in x]
 end
 
 abstract type ColumnOperand end
@@ -307,16 +205,8 @@ function column_reader(slots)
     for i in length(slots)-1:-1:1
         lookup = Expr(:if, :($slot === $i), slots[i], lookup)
     end
-    # Keep captured values type-erased so every query does not specialize its
-    # reader method on the concrete types of captured callables and values.
-    names = Symbol[]
-    for x in slots
-        name = x isa Symbol ? x : Meta.isexpr(x, :escape, 1) && x.args[1] isa Symbol ? x.args[1] : nothing
-        isnothing(name) || name in names || push!(names, name)
-    end
-    body = Expr(:block, (Expr(:meta, :nospecialize, name) for name in names)..., lookup)
     # An enclosing macro can bind names outside the caller's module.
-    Expr(:->, slot, body)
+    Expr(:->, slot, lookup)
 end
 
 function column_program(body, inputs, fallback, kernel=nothing; summary=nothing)

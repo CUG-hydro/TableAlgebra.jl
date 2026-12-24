@@ -258,7 +258,7 @@ end
         column_broadcast(Dates.value, delta)
         column_broadcast(string, col)
         for pattern in ("yyyy-mm", "yyyy-mm-dd")
-            column_broadcast(Dates.format, col, Dates.DateFormat(pattern))
+            date_format(col, pattern)
         end
         for op in (+, -), unit in (Dates.Day, Dates.Month, Dates.Year)
             column_broadcast(op, col, unit(1))

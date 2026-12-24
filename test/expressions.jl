@@ -101,6 +101,14 @@ end
     rows = @dplyr df |> group_by(g) |> filter(bump_limit(x) + g > !!limit) |> ungroup()
     @test rows.x == [3, 5]
     @test limit == 4
+
+    function capture_offset(df, a::Int)
+        @dplyr df mutate(y=x + !!a)
+        t -> t + a
+    end
+    add = capture_offset(df, 2)
+    @test fieldtypes(typeof(add)) == (Int,)
+    @test (@inferred add(3)) == 5
 end
 
 struct AliasBroadcast <: Function end
@@ -121,6 +129,23 @@ Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}) = reverse(x)
         @test result !== col && isequal(result, expected)
         @test typeof(result) === typeof(expected)
     end
+end
+
+@testset "date_format" begin
+    en = Dates.ENGLISH
+    locale = Dates.DateLocale(uppercase.(en.months), en.months_abbr, en.days_of_week, en.days_of_week_abbr)
+    for dates in ([Dates.Date(2024, 2, 29)], [Dates.DateTime(2024, 2, 29, 12, 34, 56)])
+        for pattern in ("yyyy-mm", "yyyy.mm", "yyyy/mm", "U yyyy", "yyyy年mm月dd日")
+            fmt = Dates.DateFormat(pattern, locale)
+            @test date_format(dates, fmt) == Dates.format.(dates, fmt)
+            @test date_format(dates[1], pattern) == Dates.format(dates[1], pattern)
+        end
+        @test date_format(dates[1:0], "yyyy-mm") isa Vector{String}
+    end
+    @test date_format(Dates.Time(12, 34, 56), "HH:MM:SS") == "12:34:56"
+    df = DataFrame(t=[Dates.Date(2024, 2, 29), missing])
+    @test isequal(date_format(view(df.t, :), "yyyy.mm"), ["2024.02", missing])
+    @test isequal((@dplyr df mutate(label=date_format(t, "yyyy.mm"))).label, ["2024.02", missing])
 end
 
 @testset "Dense column broadcasts" begin
@@ -224,6 +249,43 @@ Base.Broadcast._broadcast_getindex(::Base.RefValue{ClockFormat}, i) = Dates.ISOD
     @eval Base.Broadcast._broadcast_getindex(r::Base.RefValue{ClockFormat}, i) = r[]
     @test Base.invoke_in_world(old, labels) == (["2001-02-03"], ["2001-02-03"])
     @test Base.invokelatest(labels) == (["04:05"], ["04:05"])
+end
+
+@testset "Calendar broadcasts with custom vector dispatch" begin
+    # Isolate methods on standard date vectors from the rest of the suite.
+    script = """
+        using Dates, TableAlgebra
+        const fmt = dateformat"yyyy"
+        labels(x, f=fmt) = TableAlgebra.column_broadcast(Dates.format, x, f)
+
+        dates = [Date(2001), Date(2002)]
+        @assert labels(dates) == ["2001", "2002"]
+        const reads = Ref(0)
+        const month = dateformat"mm"
+        Base.getindex(r::Base.RefValue{typeof(month)}) = (reads[] += 1; getfield(r, :x))
+        @assert labels(dates, month) == ["01", "01"]
+        @assert reads[] == length(dates)
+
+        Base.Broadcast.broadcastable(x::Vector{Date}) = reverse(x)
+        @assert labels(dates) == Dates.format.(dates, fmt) == ["2002", "2001"]
+
+        instants = [DateTime(2001), DateTime(2002)]
+        struct CalendarStyle <: Base.Broadcast.BroadcastStyle end
+        const style_calls = Ref(0)
+        function Base.Broadcast.combine_styles(x::Vector{DateTime}, ::Base.RefValue{typeof(fmt)})
+            style_calls[] += 1
+            length(x) == 1 ? Base.Broadcast.DefaultArrayStyle{1}() : CalendarStyle()
+        end
+        Base.Broadcast.broadcasted(::CalendarStyle, ::typeof(Dates.format), x, r) = fill("custom", length(x))
+        @assert labels(instants[1:1]) == ["2001"]
+        @assert labels(instants) == ["custom", "custom"]
+        @assert style_calls[] == 2
+
+        const year2 = dateformat"yy"
+        Base.Broadcast.extrude(x::Vector{DateTime}) = reverse(x)
+        @assert labels(instants, year2) == Dates.format.(instants, year2) == ["02", "01"]
+        """
+    @test success(`$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project())) -e $script`)
 end
 
 @testset "Unary broadcasts and calendar formats" begin
