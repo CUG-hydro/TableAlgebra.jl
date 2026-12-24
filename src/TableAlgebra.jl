@@ -1,7 +1,7 @@
 module TableAlgebra
 
 using DataFrames: AbstractDataFrame, DataFrame, Not, groupby, groupindices, nrow, select!, transform!
-using Dates: Date, DateTime
+using Dates: Dates, Date, DateTime, Period
 using PrecompileTools: @compile_workload
 
 export @dplyr, group_key

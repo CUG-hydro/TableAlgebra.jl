@@ -43,6 +43,21 @@ using Random: seed!
     @test_throws ArgumentError macroexpand(@__MODULE__, :(@dplyr df slice_tail(replace=true)))
 end
 
+@testset "slice row copies" begin
+    df = DataFrame(id=[3, 1, 2], label=["c", "a", "b"])
+    tagged = copy(df)
+    colmetadata!(tagged, :id, "unit", "day"; style=:note)
+    for input in (df, tagged)
+        for out in ((@dplyr input slice(2, 3)), (@dplyr input slice_tail(2)),
+                    (@dplyr input slice_min(id; n=2)))
+            @test out == input[2:3, :]
+            @test colmetadata(out, :id) == colmetadata(input, :id)
+            out.id[1] = 0
+            @test input.id == [3, 1, 2]
+        end
+    end
+end
+
 @testset "random slices" begin
     df = DataFrame(g=["b", "a", "b", "a", "b", "c"], id=1:6)
     @test nrow(@dplyr df slice_sample()) == 1

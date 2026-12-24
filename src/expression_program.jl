@@ -5,14 +5,40 @@ using Base.Broadcast: Broadcasted, DefaultArrayStyle, combine_eltypes
 # Honor custom broadcast lowering, but compile only a dense loop for a new
 # scalar function. Let Base handle widening, bit packing and custom axes.
 column_broadcast(f, args...) = broadcast(f, args...)
-column_broadcast(f::F, x::Vector) where F = materialize_column(Base.broadcasted(f, x))
 column_broadcast(f::F, x::Vector, y) where F = materialize_column(Base.broadcasted(f, x, y))
 column_broadcast(f::F, x::Vector, y::AbstractArray) where F = broadcast(f, x, y)
+
+# For a short column, compiling a loop for each new callback costs more than
+# dispatching per element. Only take this path for an unchanged unary broadcast.
+function column_broadcast(@nospecialize(f), x::Vector)
+    length(x) > 64 && return broadcast_vector(f, x)
+    bc = Base.broadcasted(f, x)
+    if bc isa Broadcasted{DefaultArrayStyle{1},Nothing} &&
+       getfield(bc, :f) === f && getfield(bc, :args) === (x,)
+        R = column_eltype(f, x)
+        isconcretetype(R) && R !== Bool && return map_short(f, x, R)
+    end
+    materialize_column(bc)
+end
+
+broadcast_vector(f::F, x) where F = materialize_column(Base.broadcasted(f, x))
+
+# Specialize the result type calculation, not the loop.
+column_eltype(f::F, x) where F = combine_eltypes(f, (x,))
+
+@noinline function map_short(@nospecialize(f), @nospecialize(x::Vector), ::Type{T}) where T
+    out = Vector{T}(undef, length(x))
+    for i in eachindex(x)
+        out[i] = f(x[i])
+    end
+    out
+end
+
 materialize_column(bc) = Base.materialize(bc)
 
 function materialize_column(bc::Broadcasted{DefaultArrayStyle{1},Nothing})
     args = bc.args
-    args isa Union{Tuple{Vector},Tuple{Vector,Union{Number,Base.RefValue}}} || return Base.materialize(bc)
+    args isa Union{Tuple{Vector},Tuple{Vector,Number}} || return Base.materialize(bc)
     R = combine_eltypes(bc.f, args)
     isconcretetype(R) && R !== Bool || return Base.materialize(bc)
     x = first(args)
@@ -21,6 +47,60 @@ function materialize_column(bc::Broadcasted{DefaultArrayStyle{1},Nothing})
         out[i] = length(args) == 1 ? bc.f(x[i]) : bc.f(x[i], args[2][])
     end
     out
+end
+
+# DateFormat encodes the literal pattern in its type. Dates renders from
+# tokens and locale, but extensions can dispatch on the pattern itself.
+const CalendarArgs = Tuple{Union{Vector{Date},Vector{DateTime}},Base.RefValue{<:Dates.DateFormat}}
+const CalendarBroadcast = Broadcasted{DefaultArrayStyle{1},Nothing,typeof(Dates.format),<:CalendarArgs}
+
+# Unlike methods(), this checks dispatch in the calling task's world.
+function standard_method(world, mod, f, @nospecialize(args))
+    ms = Base._methods(f, args, 1, world)
+    ms !== nothing && length(ms) == 1 && only(ms).method.module === mod
+end
+
+function standard_calendar(world, @nospecialize(bc::CalendarBroadcast), D, @nospecialize(F))
+    # copy receives instantiated axes; copyto! also sees the style erased.
+    args = typeof(bc.args)
+    A = Tuple{Base.OneTo{Int}}
+    B = Broadcasted{DefaultArrayStyle{1},A,typeof(Dates.format),args}
+    N = Broadcasted{Nothing,A,typeof(Dates.format),args}
+    standard_method(world, Base.Broadcast, Base.materialize, Tuple{typeof(bc)}) &&
+        standard_method(world, Base.Broadcast, Base.Broadcast.instantiate, Tuple{typeof(bc)}) &&
+        standard_method(world, Base.Broadcast, copy, Tuple{B}) &&
+        standard_method(world, Base.Broadcast, similar, Tuple{B,Type{String}}) &&
+        standard_method(world, Base.Broadcast, similar, Tuple{B,Type{String},A}) &&
+        standard_method(world, Base.Broadcast, copyto!, Tuple{Vector{String},B}) &&
+        standard_method(world, Base.Broadcast, copyto!, Tuple{Vector{String},N}) &&
+        standard_method(world, Base.Broadcast, Base.Broadcast.preprocess, Tuple{Vector{String},N}) &&
+        standard_method(world, Dates, Dates.format, Tuple{D,F}) &&
+        standard_method(world, Dates, Dates.format, Tuple{D,F,Int}) &&
+        standard_method(world, Dates, Dates.format, Tuple{IOBuffer,D,F})
+end
+
+Base.@nospecializeinfer @noinline function materialize_column(@nospecialize(bc::CalendarBroadcast))
+    x, ref = bc.args
+    isassigned(ref) || return Base.materialize(bc)
+    fmt = ref[]
+    tokens = fmt.tokens
+    # Keep just the last checked signature per task. New methods invalidate it.
+    tls = task_local_storage()
+    world = ccall(:jl_get_tls_world_age, UInt, ())
+    key = (world, typeof(bc), typeof(fmt))
+    if get(tls, standard_calendar, nothing) !== key
+        # Check every spelling of this layout, including the shared one.
+        F = Dates.DateFormat{S,typeof(tokens)} where S
+        fmt isa F && tokens isa Tuple{Vararg{Union{Dates.DatePart,Dates.Delim}}} &&
+            standard_calendar(world, bc, eltype(x), F) || return Base.materialize(bc)
+        tls[standard_calendar] = key
+    end
+    format_dates(x, tokens, fmt.locale)
+end
+
+function format_dates(x, tokens::T, locale) where T
+    fmt = Dates.DateFormat{Symbol(""),T}(tokens, locale)
+    [Dates.format(d, fmt) for d in x]
 end
 
 abstract type ColumnOperand end

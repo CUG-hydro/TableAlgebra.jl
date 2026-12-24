@@ -237,5 +237,5 @@ function slice_ordered_table(table, names, desc; n=1, prop=nothing, by=(), with_
             keep(row) && push!(rows, row)
         end
     end
-    regroup_like(df[rows, :], table)
+    regroup_like(gather_rows(df, rows), table)
 end

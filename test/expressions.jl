@@ -1,3 +1,5 @@
+import Dates
+
 @testset "query argument normalization" begin
     call = :(mutate(delta=high - low; by=site))
     positional = :(mutate(delta=high - low, by=site))
@@ -103,6 +105,7 @@ end
 
 struct AliasBroadcast <: Function end
 Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}, ::Int) = x
+Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}) = reverse(x)
 
 @testset "Dense column broadcasts" begin
     calls = Int[]
@@ -124,11 +127,105 @@ Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}, ::Int) = x
     @test calls == df.x
 
     alias = AliasBroadcast()
+    @test (@dplyr df mutate(y=alias.(x))).y == reverse(df.x)
     out = @dplyr df mutate(y=alias.(x, 1))
     @test out.y == df.x && out.y !== out.x
     total(x) = (push!(calls, sum(x)); sum(x))
     @test (@dplyr df mutate(y=total(x) + !!delta)).y == fill(8, 3)
     @test calls == [1, 2, 3, 6]
+end
+
+using Base.Broadcast: Broadcasted, DefaultArrayStyle
+
+copy_label(x, fmt) = Dates.format(x, fmt)
+materialize_label(x, fmt) = Dates.format(x, fmt)
+
+Base.copy(bc::Broadcasted{DefaultArrayStyle{1},A,typeof(copy_label)}) where A =
+    fill("copy", length(bc))
+Base.materialize(bc::Broadcasted{DefaultArrayStyle{1},Nothing,typeof(materialize_label)}) =
+    fill("materialize", length(first(bc.args)))
+
+@testset "Broadcast dispatch with wrapped scalars" begin
+    fmt = Dates.DateFormat("yyyy")
+    for n in (0, 2, 65)
+        df = DataFrame(t=fill(Dates.Date(2001), n))
+        out = @dplyr df |> mutate(a=copy_label.(t, !!fmt), b=materialize_label.(t, !!fmt))
+        @test out.a == copy_label.(df.t, fmt)
+        @test out.b == materialize_label.(df.t, fmt)
+    end
+end
+
+struct LabelToken end
+const LabelFormat = Dates.DateFormat{:label,Tuple{LabelToken}}
+# Even built-in tokens can have format-specific IO dispatch.
+const StreamFormat = Dates.DateFormat{:stream,Tuple{Dates.DatePart{'y'}}}
+Dates.format(io::IO, ::Dates.Date, ::StreamFormat) = print(io, "stream")
+Dates.format(::Dates.Date, ::LabelFormat) = "scalar"
+Base.Broadcast.broadcasted(::typeof(Dates.format), x::Vector{Dates.DateTime}, ::LabelFormat) =
+    fill("column", length(x))
+
+const MonthFormat = Dates.DateFormat{:month,Tuple{Dates.DatePart{'m'}}}
+const MonthBroadcast{T,A} = Broadcasted{DefaultArrayStyle{1},A,typeof(Dates.format),
+                                        Tuple{Vector{T},Base.RefValue{MonthFormat}}}
+
+# A later method definition must invalidate a previously checked format.
+const month_fmt = MonthFormat(Dates.DateFormat("mm").tokens, Dates.ENGLISH)
+@test TableAlgebra.column_broadcast(Dates.format, [Dates.Date(2001)], month_fmt) == ["01"]
+Base.copy(bc::MonthBroadcast{Dates.Date,Tuple{Base.OneTo{Int}}}) = fill(1, length(bc))
+# A custom materializer need not read its wrapped scalar.
+Base.Broadcast.broadcasted(::typeof(Dates.format), x::Vector{Dates.DateTime}, ::MonthFormat) =
+    MonthBroadcast{Dates.DateTime,Nothing}(Dates.format, (x, Ref{MonthFormat}()), nothing)
+Base.materialize(bc::MonthBroadcast{Dates.DateTime,Nothing}) = fill(2, length(first(bc.args)))
+
+const DayFormat = Dates.DateFormat{:day,Tuple{Dates.DatePart{'d'}}}
+const DayBroadcast = Broadcasted{DefaultArrayStyle{1},Tuple{Base.OneTo{Int}},typeof(Dates.format),
+                                 Tuple{Vector{Dates.Date},Base.RefValue{DayFormat}}}
+Base.similar(bc::DayBroadcast, ::Type{String}, dims) = Vector{Any}(undef, length(bc))
+
+@testset "Calendar broadcast dispatch" begin
+    for T in (Dates.Date, Dates.DateTime), n in (0, 2, 65)
+        df = DataFrame(t=fill(T(2001), n))
+        result = @dplyr df mutate(label=Dates.format.(t, !!month_fmt))
+        @test result.label == Dates.format.(df.t, month_fmt)
+        @test eltype(result.label) === Int
+    end
+    fmt = DayFormat(Dates.DateFormat("dd").tokens, Dates.ENGLISH)
+    dates = [Dates.Date(2001)]
+    @test TableAlgebra.column_broadcast(Dates.format, dates, fmt) isa Vector{Any}
+end
+
+@testset "Unary broadcasts and calendar formats" begin
+    for n in (0, 1, 64, 65)
+        df = DataFrame(x=collect(1:n))
+        seen = Int[]
+        record(x) = (push!(seen, x); string(x))
+        result = @dplyr df |> mutate(y=record.(x))
+        @test seen == df.x
+        @test result.y == string.(df.x)
+        @test eltype(result.y) === String
+
+        values = Union{Missing,Int}[isodd(i) ? missing : i for i in 1:n]
+        flags = TableAlgebra.column_broadcast(ismissing, values)
+        @test flags isa BitVector && flags == ismissing.(values)
+        @test isequal(TableAlgebra.column_broadcast(identity, values), values)
+    end
+
+    stream = StreamFormat(Dates.DateFormat("yyyy").tokens, Dates.ENGLISH)
+    df = DataFrame(t=[Dates.Date(2001)])
+    @test (@dplyr df mutate(label=Dates.format.(t, !!stream))).label == ["stream"]
+
+    en = Dates.ENGLISH
+    locale = Dates.DateLocale(uppercase.(en.months), en.months_abbr, en.days_of_week, en.days_of_week_abbr)
+    custom = LabelFormat((LabelToken(),), Dates.ENGLISH)
+    for T in (Dates.Date, Dates.DateTime)
+        df = DataFrame(t=[T(2001, 2, 3), T(2020, 12, 31)])
+        @test TableAlgebra.column_broadcast(Dates.format, df.t, custom) == Dates.format.(df.t, custom)
+        for pattern in ("yyyy-mm", "yy/m", "d.m.yyyy", "U yyyy", "yyyy年mm月dd日")
+            fmt = Dates.DateFormat(pattern, locale)
+            result = @dplyr df |> mutate(label=Dates.format.(t, !!fmt))
+            @test result.label == Dates.format.(df.t, fmt)
+        end
+    end
 end
 
 @testset "consecutive mutations" begin

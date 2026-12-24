@@ -30,7 +30,11 @@ end
 @compile_workload begin
     df = DataFrame(label=["a", "b"], id=[1, 2], value=[1.0, 2.0],
                    score=Union{Missing,Float64}[1.0, missing])
-    df[[2, 1], :]
+    # Position, count and rank slices share the same row-copy kernel.
+    slice_table(df, (1:2,))
+    slice_sized_table(df, :slice_head; n=1)
+    slice_sized_table(groupby(df, :label), :slice_head; n=1)
+    slice_ordered_table(df, (:id,), false; n=2)
     borrowable_columns(df)
     # A row filter returns an indexed view, not a DataFrame.
     rows = view(df, [2, 1], :)
@@ -77,6 +81,7 @@ for T in (Int64, Float64, UInt32)
 end
 precompile(unary_filter_parts, (Expr,))
 precompile(filter_rows, (DataFrame, Vector{Symbol}, Vector{Mutation}))
+precompile(filter_rows, (DataFrame, Mutation))
 precompile(borrowable_columns, (DataFrame,))
 precompile(mutation_frame, (DataFrame, Bool, Nothing))
 # Cache grouped table setup independently of the user's mutate expression.
@@ -184,6 +189,8 @@ end
         end
         earliest = Mutation(:first_time, [:t], minimum, false)
         summarise_mutations(data, [:k], Mutation[earliest, total], false, false)
+        # A filter passes a row view, not an owned frame, to the next verb.
+        summarise_mutations(view(data, [1, 2], :), [:k], Mutation[total], false, false)
     end
     for x in ([2, 3], [2, missing])
         data = DataFrame(k=["a", missing], x=x)
@@ -232,7 +239,14 @@ end
 @compile_workload begin
     expression_mutation(:out, :(x + !!v); summary=SummaryBindings(gensym(:reader), Expr[]))
     ints, floats = [2, 3], [2.0, 3.0]
-    for op in (+, -, *, /), lhs in (ints, floats), rhs in (ints, floats)
+    columns = (ints, Float32[2, 3], floats)
+    # Dotted calls and the column evaluator use different broadcast entry points.
+    for values in columns, col in (values, [first(values), missing])
+        fallback = zero(eltype(values))
+        coalesce.(col, fallback)
+        column_broadcast(coalesce, col, fallback)
+    end
+    for op in (+, -, *, /), lhs in columns, rhs in columns
         broadcast(op, lhs, rhs)
         column_broadcast(op, lhs, first(rhs))
         broadcast(op, first(lhs), rhs)
@@ -240,13 +254,19 @@ end
     # Date differences and calendar offsets use the same column kernels in
     # mutate and after grouped reductions, independent of names or formulas.
     for col in ([Date(2000)], [DateTime(2000)])
-        column_broadcast(-, col, col)
+        delta = column_broadcast(-, col, col)
+        column_broadcast(Dates.value, delta)
+        column_broadcast(string, col)
+        for pattern in ("yyyy-mm", "yyyy-mm-dd")
+            column_broadcast(Dates.format, col, Dates.DateFormat(pattern))
+        end
         for op in (+, -), unit in (Dates.Day, Dates.Month, Dates.Year)
             column_broadcast(op, col, unit(1))
         end
     end
     for col in (ints, floats), op in (abs, abs2, sqrt)
         column_broadcast(op, col)
+        broadcast_vector(op, col)
     end
     df = DataFrame(key=[1, 2], weight=floats, units=ints)
     groups = groupby(df, :key; sort=false)
@@ -255,6 +275,7 @@ end
 end
 
 # Dynamic calls across the heterogeneous column and operand boundaries.
+precompile(getproperty, (ColumnRead, Symbol))
 precompile(keyword_mutation, (Mutation, Function, Int, Bool))
 precompile(ColumnProgram, (ColumnCall, Function))
 for operand in (ColumnCall, ColumnLiteral, ColumnRead)

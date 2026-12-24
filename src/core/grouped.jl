@@ -118,7 +118,8 @@ function group_row_views(groups)
     [view(rows, starts[i]:stops[i]) for i in eachindex(starts)]
 end
 
-reduce_groups(f, col, groups) = [f(view(col, rows)) for rows in groups]
+# Share this kernel between grouped mutations and compound summaries.
+@noinline reduce_groups(f, col, groups) = [f(view(col, rows)) for rows in groups]
 
 reduction(s::Step) = AcrossReduction(reductions[s.op - 13], !iszero(s.value))
 same_reduction_input(a::Step, b::Step) = b.op != 13 && a.column == b.column && a.value == b.value

@@ -61,7 +61,7 @@ function slice_table(table, positions; by=())
             i <= length(group) && push!(rows, group[i])
         end
     end
-    regroup_like(df[rows, :], table)
+    regroup_like(gather_rows(df, rows), table)
 end
 
 function slice_sample_rows!(rows, group, take, replace)
@@ -111,5 +111,5 @@ function slice_sized_table(table, verb; n=1, prop=nothing, by=(), replace=false)
             append!(rows, view(group, positions))
         end
     end
-    regroup_like(df[rows, :], table)
+    regroup_like(gather_rows(df, rows), table)
 end

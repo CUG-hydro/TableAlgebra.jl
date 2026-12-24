@@ -121,7 +121,7 @@ function table_filter_expr(table, call, args)
         return :(if $table isa DataFrame && $(base_filter_binding(op)) &&
                     ($value = $(esc(name))) isa Union{Int64,Float64}
                      f = LiteralFilter($(getfield(Base, op)), $value)
-                     filter_rows($table, Symbol[], mutation_list(Mutation(:filter, $(QuoteNode([col])), f, false)))
+                     filter_rows($table, Mutation(:filter, $(QuoteNode([col])), f, false))
                  else
                      $fallback
                  end)
@@ -197,6 +197,8 @@ function filter_condition(arg)
     col in column_constants && return expression_mutation(:filter, arg)
     expression_mutation(:filter, arg, LiteralFilter(getfield(Base, comparisons[idx]), bound))
 end
+
+@noinline filter_rows(df, condition) = filter_rows(df, Symbol[], (condition,))
 
 function filter_rows(df, keys, conditions)
     keep = trues(nrow(df))

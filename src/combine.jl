@@ -175,6 +175,9 @@ end
 @noinline gather_column(col::Vector, rows::Vector{Int}) = col[rows]
 @noinline gather_column(col::Vector, ::Colon) = copy(col)
 
+# Keep DataFrames' whole-row indexing out of each caller.
+@noinline gather_rows(df, rows::Vector{Int}, ::Colon) = df[rows, :]
+
 # Let DataFrames handle custom storage, metadata and parallel column copies.
 function gather_rows(df, rows, cols=:)
     df isa DataFrame && isempty(metadatakeys(df)) && isempty(colmetadatakeys(df)) ||
