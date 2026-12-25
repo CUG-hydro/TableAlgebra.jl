@@ -146,7 +146,7 @@ julia --startup-file=no --project=bench --threads=1 paper/code/query_cost.jl > "
 POLARS_MAX_THREADS=1 julia --startup-file=no --project=bench --threads=1 paper/code/query_cost.jl peaks trace
 ```
 
-- [图 2](Figures/figure-2.png) 使用 [query_backends.csv](results/query_backends.csv)，与早期缓存、宏展开及预热诊断分开。使用新增 `dense_groups.jl` 的同一份源码、同一张 10 万行整数表。6 个单步、3 条组合，每条各测 7 对独立进程，共 126 次。奇数轮先默认、偶数轮先纯 Julia，逐轮轮换查询顺序。`default` 允许调用 Rust，但不一定调用；`pure` 在进程启动前清空 `DPLYR_JL_LIBRARY` 并使用 `@dplyr julia_only=true`。计时后核对结果与动态库加载状态。首次从 `Meta.parse` 到 `Core.eval` 返回结果，含 `@timed` 的 `compile_time`；先在每个进程内算编译占比，三列分别取中位数。这里每个进程只计一条查询，不等同于连续提交 48 条。
+- [图 2](Figures/figure-2.png) 使用 [query_backends.csv](results/query_backends.csv)，与早期缓存、宏展开及预热诊断分开。使用引入 `dense_groups.jl`（现为 [`src/core/grouped.jl`](../src/core/grouped.jl)）时的同一份源码、同一张 10 万行整数表。6 个单步、3 条组合，每条各测 7 对独立进程，共 126 次。奇数轮先默认、偶数轮先纯 Julia，逐轮轮换查询顺序。`default` 允许调用 Rust，但不一定调用；`pure` 在进程启动前清空 `DPLYR_JL_LIBRARY` 并使用 `@dplyr julia_only=true`。计时后核对结果与动态库加载状态。首次从 `Meta.parse` 到 `Core.eval` 返回结果，含 `@timed` 的 `compile_time`；先在每个进程内算编译占比，三列分别取中位数。这里每个进程只计一条查询，不等同于连续提交 48 条。
 - `cache.csv`：在临时副本中交替保留、清空 `src/precompile.jl`，各 4 次。计时 `Base.compilecache` 生成整个包缓存的墙钟时间（秒），依赖已缓存，不编译 Rust。
 - `expansion_ab.csv`：两份包副本只相差 `src/precompile.jl`，共用同一 Rust 库。三条查询各轮换 4 对新进程，分别计时 `Meta.parse`、`macroexpand` 和展开后的 `Core.eval`。各阶段 `@timed` 的总耗时与即时编译均以毫秒计。[表 1](Figures/query-reuse.png) 在每个进程内以 `expand_ms - expand_jit` 计算宏展开的其余耗时，再分别对 `expand_jit` 和差值取中位数。不包括随后执行时构造 Rust 查询计划的时间。
 - `query_cost.csv`（早期独立诊断，不再作为图 2 数据源）：10 万行，100 组，各条件独立启动 7 个进程。`first` 从解析查询到结果返回；`primed` 先在原表上分别运行组成管道的单个操作，再首次提交管道；`expand` 仅计 `Meta.parse` 与 `macroexpand`。后两项是独立诊断，不加到首次时间中。`jit_ms` 为 Julia `@timed` 报告的编译时间，包含在 `elapsed_ms` 中。每次计时后核对结果。

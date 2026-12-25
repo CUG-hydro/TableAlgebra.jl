@@ -2,7 +2,7 @@
 // cargo build --locked --profile julia --example paper_queries
 // target_dir=$(cargo metadata --no-deps --format-version=1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 // python3 -B paper/code/dplyr_rs.py "$target_dir/julia/examples/paper_queries" paper/results
-// Rscript --vanilla bench/plot_verbs.R --figures
+// Rscript --vanilla bench/Figures/plot_verbs.R --figures
 // typst compile paper/Figures.typ paper/Figures.pdf
 #import "lib.typ": ink, muted, teal, border, mid, group, fixed, median, verbs, workflows, queries, query-cell, query-time
 #import "combinations.typ": growth, package-row, submissions, trials, total, dispatch
@@ -35,6 +35,20 @@
 // typst compile paper/Figures.typ paper/Figures.pdf
 #let specialization = csv("results/specialization_pure.csv", row-type: dictionary)
 
+= 项目架构：查询如何从宏展开走到执行？
+
+#figure(image("Figures/project-architecture.svg", width: 100%), caption: [
+  *TableAlgebra.jl 的主要函数调用。* 宏展开生成逐动词或融合执行代码；运行时只有进入计划路径才由 `run_plan` 分派。融合条件不满足或计划不适用时，相关分支回退到逐动词实现。启用原生后端时，基础无分组归约仍先尝试 Julia，未命中再交给 TidyPolars。
+]) <project-architecture>
+
+#pagebreak()
+= 分组执行：哪些行进组，哪些组留下？
+
+#figure(image("Figures/run-grouped-architecture.svg", width: 100%), caption: [
+  *`run_grouped` 的两条执行路径。* 前置筛选作用于原表的行，后置筛选作用于汇总后的组。可直接寻址时，执行器按整数键定位槽位；否则先分区，再复用行索引完成多个汇总。若输入或计划无法处理，执行器可返回 `nothing`，由上层回退。
+]) <run-grouped-architecture>
+
+#pagebreak()
 = 换一条查询，为什么能省下大部分即时编译时间？
 
 *把变化写进数据，不写进类型。* 把 `sum([2, 3])` 改成 `sum([2, 3, 4])`，数组类型不变。TableAlgebra.jl 把查询也存成数组：加一步筛选、把求和换成求最大值，都只改数组内容。同一个执行函数读取不同的指令，可以复用已编译的机器码。

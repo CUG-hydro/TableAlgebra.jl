@@ -1,4 +1,4 @@
-# Keep only the public Figure 4 assets and explicitly tracked paper files.
+# Keep only public figure assets and explicitly tracked paper files.
 /*
 !/.gitignore
 !/README.md
@@ -6,6 +6,9 @@
 !/Figures/
 /Figures/*
 !/Figures/Figure2_TableAlgebra_speedup.svg
+# !/Figures/figures-queries.svg
+# !/Figures/project-architecture.svg
+# !/Figures/run-grouped-architecture.svg
 !/code/
 /code/*
 !/code/dplyr_rs.py
