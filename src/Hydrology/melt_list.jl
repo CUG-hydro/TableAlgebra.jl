@@ -17,5 +17,3 @@ function melt_list(list::NamedTuple; by::Union{Symbol,AbstractString}=:I)
     labels = Symbol[keys(list)...]
     select!(reduce(vcat, tables; source=by => labels), by, :)
 end
-
-rbindlist(list::AbstractVector{<:AbstractDataFrame}) = reduce(vcat, list)

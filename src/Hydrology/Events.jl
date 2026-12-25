@@ -1,6 +1,5 @@
 using DataFrames: AbstractDataFrame
 using Dates: FixedPeriod
-using TableAlgebra: @dplyr
 
 function event_ids(dates::AbstractVector, gap_max::FixedPeriod)
     ids = zeros(Int, length(dates))
@@ -35,12 +34,18 @@ end
 - `info_events`: with columns of `group`, `group_name`, `date_beg`, `date_end`
 """
 function FilterData_events(df::AbstractDataFrame, info_events::AbstractDataFrame)
-    parts = map(eachrow(info_events)) do e
-        rows = e.date_beg .<= df.time .<= e.date_end
-        group, group_name = e.group, e.group_name
-        @dplyr df[rows, :] |>
-            mutate(group=(!!group), group_name=(!!group_name)) |>
-            relocate(group, group_name)
+    events, rows = Int[], Int[]
+    time = df.time
+    ordered = issorted(time)
+    for (i, event) in enumerate(eachrow(info_events))
+        lo, hi = event.date_beg, event.date_end
+        matches = if ordered
+            searchsortedfirst(time, lo):searchsortedlast(time, hi)
+        else
+            findall(t -> lo <= t <= hi, time)
+        end
+        append!(events, Iterators.repeated(i, length(matches)))
+        append!(rows, matches)
     end
-    rbindlist(parts)
+    hcat(info_events[events, [:group, :group_name]], df[rows, :]; copycols=false)
 end

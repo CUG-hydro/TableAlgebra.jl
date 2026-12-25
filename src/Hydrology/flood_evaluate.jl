@@ -1,4 +1,4 @@
-using TableAlgebra: @dplyr, Q2R, which_max
+using TableAlgebra: @dplyr, Q2R, melt_list, which_max
 using DataFrames: AbstractDataFrame, DataFrame
 using Dates: Date, DateTime
 using NaNStatistics: nanextrema, nanmaximum, nansum

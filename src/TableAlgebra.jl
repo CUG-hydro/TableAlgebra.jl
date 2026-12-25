@@ -5,7 +5,7 @@ using Dates: Dates, Date, DateTime, Period
 using PrecompileTools: @compile_workload
 
 export @dplyr, date_format, group_key, replace_missing, which_max, which_min
-export Q2R, R2Q
+export Q2R, R2Q, melt_list
 
 # 原生后端（TidyPolars）在加载时注册；缺省时使用 Julia 执行器。
 const BACKEND = Ref{Any}(nothing)
@@ -49,6 +49,7 @@ include("text_columns.jl")
 include("inspect.jl")
 include("nest.jl")
 include("Hydrology/base.jl")
+include("Hydrology/melt_list.jl")
 
 include("core/keys.jl")
 include("precompile.jl")

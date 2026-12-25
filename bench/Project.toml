@@ -1,7 +1,9 @@
 [deps]
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
 DataFramesMeta = "1313f7d8-7da2-5740-9ea0-a2ca25f37964"
+NaNStatistics = "b946abbf-3ea7-4610-9019-9858bfdeaf2d"
 TableAlgebra = "59a14857-bdb0-47ff-aa35-ba98a829a82b"
+Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 TidierData = "fe2206b3-d496-4ee9-a338-6a095c4ece80"
 TidyPolars = "244e0758-7b7f-4ae5-ba1c-962236e036cd"
 
@@ -12,5 +14,7 @@ TidyPolars = {path = "../../dplyr.rs/TidyPolars"}
 [compat]
 DataFrames = "=1.8.3"
 DataFramesMeta = "=0.15.7"
+NaNStatistics = "1"
+Tables = "1"
 TidierData = "=0.17.2"
 julia = "1.11"

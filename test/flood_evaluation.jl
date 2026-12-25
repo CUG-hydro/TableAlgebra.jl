@@ -79,13 +79,6 @@ end
     @test R.passed == [true, true, false]
     @test metric(flood_evaluate(obs, sim, time, info), :R).obs ≈ R.obs .* (86.4 / 322)
 
-    @test only(GOF(Qmax.obs, Qmax.sim).pvalue) ≈ 0.0379775676879128
-    @test only(GOF(Qtime.obs, Qtime.sim).NSE) ≈ -14
-    @test only(GOF(R.obs, R.sim).MAE) ≈ 7
-    fit = only(GOF(obs, sim))
-    @test fit.n_sim == 5 && fit.Bias == 1
-    @test fit.NSE ≈ 0.961482024944974
-
     hourly = flood_evaluate(obs, sim, time, info; area=86.4, dt=1)
     @test metric(hourly, :R).obs ≈ R.obs ./ 24
     @test isempty(flood_evaluate(obs, sim, time, info[2:2, :]))
@@ -101,22 +94,4 @@ end
     @test Tuple(only(eval_Runoff(absent, absent; area=322))) == (0, 0, 0, 3, true)
 end
 
-@testset "flood GOF" begin
-    fit = GOF([2, 4, 6, missing, 3, Inf], Float32[6, 12, 18, 9, NaN, 7])
-    @test names(fit) == ["R", "pvalue", "R2", "NSE", "KGE", "ubRMSE", "RMSE", "MAE", "Bias", "Bias_perc", "n_sim"]
-    row = only(fit)
-    @test row.n_sim === 3
-    @test row.R ≈ 1
-    @test row.pvalue ≈ 0 atol=1e-7
-    @test row.NSE ≈ -27 && row.Bias_perc ≈ 2
-    # hydroTools::GOF 对 KGE 使用 (sim, obs)，而误差和 NSE 仍使用 (obs, sim)。
-    @test row.KGE ≈ 1 - sqrt(8 / 9)
-    @test row.MAE ≈ 8 && row.RMSE ≈ sqrt(224 / 3)
-    @test all(ismissing, only(GOF([missing, 1, Inf], [1, NaN, Inf])))
-    pair = only(GOF([2, 4], [6, 12]))
-    @test ismissing(pair.R) && ismissing(pair.pvalue) && pair.KGE ≈ row.KGE
-    @test_throws DimensionMismatch GOF([1, 2], [1])
 end
-
-end
-

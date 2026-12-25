@@ -69,11 +69,7 @@ flood_evaluation <- function(Q_obs, Q_sim, time, info_flood, area = 322) {
     })
 
   perf = purrr::transpose(r) %>% map(rbindlist)
-  perf_s = map(perf, \(d) d[, hydroTools::GOF(obs, sim)]) # %>% melt_list("index")
-
-  ## 对洪峰进行限定
-  # goal = perf_s$Qmax$MAE + R2Q(perf_s$R$MAE, area)
-  listk(event = perf, event_summary = perf_s, all = hydroTools::GOF(Q_obs, Q_sim))
+  listk(event = perf)
 }
 
 ## 对合格率和洪水期NSE进行限定

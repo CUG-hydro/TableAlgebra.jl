@@ -24,11 +24,6 @@ events = @dplyr data |>
 
 first_event_long = first(events.scores)
 event = @dplyr events |> unnest(scores)
-event_summary = map((Qmax=:Qmax, Qtime=:Qtime, R=:R)) do metric
-    rows = @dplyr event |> filter(type == !!metric)
-    GOF(rows.obs, rows.sim)
-end
-result = (; event, event_summary, all=GOF(Q_obs, Q_sim))
 
 function show_step(name, value)
     println("\n--- ", name, " ---")
@@ -42,10 +37,6 @@ show_step("data", data)
 show_step("events", events)
 show_step("first_event_long", first_event_long)
 show_step("event", event)
-for (name, summary) in pairs(event_summary)
-    show_step("event_summary.$name", summary)
-end
-show_step("result.all", result.all)
 
 @assert windows.group == [1, 2, 3] && unique(data.group) == [1, 3]
 @assert events.group == [1, 2]

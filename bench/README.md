@@ -2,6 +2,15 @@
 
 [主基准](../paper/README.md#文件与统计口径)对照五种执行方式。本页保留[四方历史对照](#表操作10-万行四种执行方式对照)：R dplyr、TidierData.jl、TidyPolars 及 TableAlgebra.jl。TidyPolars 路径可调用 Rust，但并非每条查询都调用；TableAlgebra.jl 为纯 Julia，禁用动态库，每个宏都加 `julia_only=true`。两者共用查询定义。历史记录中的 `dplyr.jl` 是旧名。Apple M5 Max，单线程，普通包，无自定义系统镜像。各实现读取相同输入，先核对结果，再计时。其余历史实验保留各自的对照组。
 
+## 洪水评估逐步核对
+
+在仓库根目录运行。脚本打印各阶段的结果并与 `flood_evaluate` 核对；`-i` 保留中间变量以便交互查看。
+
+```sh
+julia --project=bench -e 'using Pkg; Pkg.instantiate()'
+julia --project=bench -i bench/scripts/flood_evaluation_steps.jl
+```
+
 ## 真实数据工作流
 
 - **纽约臭氧观测**：R 内置 `airquality`，153 行。筛选气温 ≥80 °F 且臭氧 >15 ppb 的观测，按月统计条数、臭氧均值和峰值。
