@@ -10,6 +10,36 @@ from another column. Equivalent to `coalesce.(x, value)`; `NaN` is preserved.
 """
 @noinline replace_missing(x::AbstractVector, value) = coalesce.(x, value)
 
+"""
+    which_max(x::AbstractVector)
+
+Return the index of the first maximum, skipping `NaN` and `missing`.
+Return `nothing` if there are no valid values.
+"""
+which_max(x::AbstractVector) = which_extreme(>, x)
+
+"""
+    which_min(x::AbstractVector)
+
+Return the index of the first minimum, skipping `NaN` and `missing`.
+Return `nothing` if there are no valid values.
+"""
+which_min(x::AbstractVector) = which_extreme(<, x)
+
+function which_extreme(better, x)
+    index = findfirst(!order_missing, x)
+    isnothing(index) && return nothing
+    @inbounds best = x[index]
+    @inbounds for i in nextind(x, index):lastindex(x)
+        value = x[i]
+        # Strict comparisons reject NaN and keep the first tie.
+        if !ismissing(value) && better(value, best)
+            index, best = i, value
+        end
+    end
+    index
+end
+
 function as_float(value)
     value isa Real && return Float64(value)
     value isa AbstractString ? something(tryparse(Float64, value), missing) : missing

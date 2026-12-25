@@ -131,6 +131,32 @@ Base.Broadcast.broadcasted(::AliasBroadcast, x::Vector{Int}) = reverse(x)
     end
 end
 
+@testset "runoff unit conversion" begin
+    @test Q2R(1, 1) ≈ 86.4
+    @test R2Q(86.4, 1) ≈ 1
+    @test Q2R(10, 180; dt=2) ≈ 0.4
+    @test R2Q(0.4, 180; dt=2) ≈ 10
+    flows = [1.5, 0.0, 3.0]
+    @test R2Q(Q2R(flows, 180; dt=2), 180; dt=2) ≈ flows
+    @test isequal(Q2R([1.0, missing, NaN], 3.6; dt=1), [1.0, missing, NaN])
+    df = DataFrame(; Q=flows)
+    @test (@dplyr df mutate(R=Q2R(Q, 180; dt=2))).R ≈ [0.06, 0.0, 0.12]
+end
+
+@testset "which_max and which_min" begin
+    x = [NaN, 3.0, NaN, -2.0, 3.0, -2.0, NaN]
+    @test (which_max(x), which_min(x)) == (2, 4)
+    @test which_min(view(x, 3:6)) == 2
+    @test which_max([NaN, -Inf, -Inf]) == 2
+    @test which_min([NaN, Inf, Inf]) == 2
+    @test which_max([typemax(Int) - 1, typemax(Int)]) == 2
+    @test which_max([-0.0, 0.0]) == which_min([0.0, -0.0]) == 1
+    @test which_max([missing, NaN, 3, missing, 2]) == 3
+    for f in (which_max, which_min), x in (Float64[], [NaN, NaN], [missing, NaN])
+        @test f(x) === nothing
+    end
+end
+
 @testset "date_format" begin
     en = Dates.ENGLISH
     locale = Dates.DateLocale(uppercase.(en.months), en.months_abbr, en.days_of_week, en.days_of_week_abbr)

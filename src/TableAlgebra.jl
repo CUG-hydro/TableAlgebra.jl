@@ -4,7 +4,8 @@ using DataFrames: AbstractDataFrame, DataFrame, Not, groupby, groupindices, nrow
 using Dates: Dates, Date, DateTime, Period
 using PrecompileTools: @compile_workload
 
-export @dplyr, date_format, group_key, replace_missing
+export @dplyr, date_format, group_key, replace_missing, which_max, which_min
+export Q2R, R2Q
 
 # 原生后端（TidyPolars）在加载时注册；缺省时使用 Julia 执行器。
 const BACKEND = Ref{Any}(nothing)
@@ -47,6 +48,7 @@ include("rows_columns.jl")
 include("text_columns.jl")
 include("inspect.jl")
 include("nest.jl")
+include("Hydrology/base.jl")
 
 include("core/keys.jl")
 include("precompile.jl")
