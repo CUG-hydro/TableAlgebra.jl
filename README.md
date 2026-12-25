@@ -1,5 +1,9 @@
 # TableAlgebra.jl
 
+[![Docs](https://github.com/CUG-hydro/TableAlgebra.jl/actions/workflows/docs.yml/badge.svg?branch=main)](https://cug-hydro.github.io/TableAlgebra.jl/)
+[![CI](https://github.com/CUG-hydro/TableAlgebra.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/CUG-hydro/TableAlgebra.jl/actions/workflows/CI.yml)
+[![codecov](https://codecov.io/gh/CUG-hydro/TableAlgebra.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/CUG-hydro/TableAlgebra.jl)
+
 TableAlgebra.jl 在 Julia 中提供 R dplyr 风格的表格管道。用 `@dplyr` 直接处理原生 `DataFrame`，不用转换表格式，也能在筛选、变换和汇总中调用 Julia 函数，无需注册。
 
 ## 快速上手
@@ -55,5 +59,6 @@ TableAlgebra 预编译通用表操作，而不缓存查询结果。自定义函�
 - **汇总与计数：** `summarise` 也可写作 `summarize`，每个汇总表达式对每组返回一个值；`n()` 返回组内行数。内置数值汇总默认不跳过缺测，`na_rm=true` 跳过 `missing` 和 `NaN`；无有效值时 `sum` 返回零。`Int64` 求和返回 `Int64`，只在最终有效和越界时抛出 `OverflowError`。`count` 恢复原有分组，`tally` 去掉最后一层分组；`wt` 指定权重列并跳过缺测权重，`sort=true` 按结果降序；`count(...; drop=false)` 保留未观测的分类水平。
 - **筛行、取极值与去重：** `filter` 不保留条件为 `missing` 的行；`slice_min`、`slice_max` 默认保留边界并列，可用 `with_ties=false` 取消并列，用 `na_rm=true` 排除缺测；`arrange` 即使有分组也对整表排序。`distinct` 保留每个组合首次出现的行，`n_distinct` 返回组合数；两者视正负零为相等，区分 `missing` 和 `NaN`。
 - **连接与缺测：** 连接中同名的非键列按 DataFrames 的规则加后缀。`replace_missing(x, 0)` 只替换 `missing`，保留 `NaN`，可在宏内外使用，第二个参数也可以是另一列。
+- **展开嵌套表：** `@dplyr events |> unnest(scores)` 把 `scores` 列中的表逐行展开，并保留外层标识。默认跳过空表，`keep_empty=true` 可保留空表对应的行；`names_sep="_"` 为展开列加上 `scores_` 前缀。
 - **日期格式：** `mutate(month = date_format(time, "yyyy-mm"))` 可格式化日期、时间或整列，保留 `missing`。`date_format` 也接受 `Dates.DateFormat`，同一格式标记结构可复用编译，不改变 `Dates.format` 的行为。
 - **反复按字符串列分组：** 可用 `obs[!, :site] = group_key(obs[!, :site])` 预先编码。编码列是只读快照，仍可按字符串读取，并保留 `missing` 和分组顺序；原列有变化时须重新编码。
