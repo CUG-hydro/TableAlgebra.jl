@@ -340,6 +340,28 @@ end
     @test colmetadata(result, :x, "label") == "value"
 end
 
+@testset "Grouped first" begin
+    d = DataFrame(k=[2, 1, 2, 1], x=[0, 10, 20, 30], y=["b", "a", "c", "d"])
+    @test (@dplyr d summarise(head=first(x), label=first(y); by=k)) ==
+        DataFrame(k=[2, 1], head=[0, 10], label=["b", "a"])
+    @test (@dplyr d |> group_by(k) |> summarise(across(c(x, y), first))) == d[[2, 1], :]
+    groups = groupby(d, :k; sort=true)[[2]]
+    @test (@dplyr groups summarise(head=first(x))) == DataFrame(k=[2], head=[0])
+    nullable = DataFrame(k=[-0., 1., 0.], x=[missing, 10, 20], y=[1, 2, 3])
+    @test isequal((@dplyr nullable summarise(head=first(x); by=k)),
+                  DataFrame(k=[-0., 1.], head=[missing, 10]))
+    @test isequal((@dplyr nullable summarise(head=first(y); by=k)),
+                  DataFrame(k=[-0., 1.], head=[1, 2]))
+    let first = last
+        @test (@dplyr d summarise(head=first(x); by=k)).head == [20, 30]
+    end
+
+    cells = DataFrame(k=[1, 1], x=[[1, 2], [3]])
+    @test_throws ArgumentError (@dplyr cells summarise(head=first(x); by=k))
+    cells.x = Ref.(cells.x)
+    @test (@dplyr cells summarise(head=first(x); by=k)).head == [[1, 2]]
+end
+
 @testset "Mixed grouped reductions with external offsets" begin
     origin, step, offset = DateTime(2020), Hour(1), 0.5
     for T in (Float32, Float64)

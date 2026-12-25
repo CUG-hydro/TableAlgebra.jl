@@ -7,7 +7,7 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 TableAlgebra = "59a14857-bdb0-47ff-aa35-ba98a829a82b"
 
 [sources]
-DataFrames = {url = "https://github.com/CUG-hydro/DataFrames.jl", rev = "01c5dc42642ccd1596f03a8ae02c65d3c59f4b63"}
+DataFrames = {url = "https://github.com/CUG-hydro/DataFrames.jl", rev = "c00715a8c4a19be3dfc241d416a2cb5c10b7109a"}
 DocumenterQuarto = {url = "https://github.com/jdc-pub/DocumenterQuarto.jl", rev = "2f3300db16534a0f8b8846ff7cf6334aa1e69f6f"}
 TableAlgebra = {path = ".."}
 

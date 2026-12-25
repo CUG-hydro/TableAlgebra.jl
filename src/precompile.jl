@@ -22,8 +22,7 @@ import Statistics
     for key in ("a", Date(2000), DateTime(2000), true)
         keys = DataFrame(k=[key])
         template = (inputs=[:k], steps=[Step(19)], outputs=[:k])
-        data = bind_ranks(keys, template, Dict{Int,Any}(1 => key))
-        precompile(length, (typeof(data.k),))
+        bind_ranks(keys, template, Dict{Int,Any}(1 => key))
     end
 end
 
@@ -254,15 +253,22 @@ end
         column_broadcast(op, lhs, first(rhs))
         broadcast(op, first(lhs), rhs)
     end
+    # Cache date formatting by input type and individual tokens, not patterns.
+    for T in (Date, DateTime, Dates.Time)
+        for A in (T, Vector{T}), F in (String, Dates.DateFormat)
+            precompile(date_format, (A, F))
+        end
+        for c in keys(Dates.CONVERSION_SPECIFIERS)
+            precompile(render_date_token, (IOBuffer, Dates.DatePart{c}, T, Dates.DateLocale))
+        end
+        precompile(render_date_token, (IOBuffer, Dates.Delim{Char,1}, T, Dates.DateLocale))
+    end
     # Date differences and calendar offsets use the same column kernels in
     # mutate and after grouped reductions, independent of names or formulas.
     for col in ([Date(2000)], [DateTime(2000)])
         delta = column_broadcast(-, col, col)
         column_broadcast(Dates.value, delta)
         column_broadcast(string, col)
-        for pattern in ("yyyy-mm", "yyyy-mm-dd")
-            date_format(col, pattern)
-        end
         for op in (+, -), unit in (Dates.Day, Dates.Month, Dates.Year)
             column_broadcast(op, col, unit(1))
         end

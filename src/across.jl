@@ -117,8 +117,23 @@ function across_summarise(df, keys, operations; temporary=false, native=true)
     summarise_mutations(df, keys, mutations, temporary, native)
 end
 
+function scalar_first(df, m)
+    m.f === first && !m.rowwise && length(m.inputs) == 1 || return false
+    col = df[!, only(m.inputs)]
+    col isa Vector{<:Union{Number,AbstractString,Symbol}} && isconcretetype(eltype(col))
+end
+
 function summary_specs(df, mutations)
     Pair[isnothing(m.f) ? nrow => m.name : mutation_source(df, m, AcrossScalar(m)) for m in mutations]
+end
+
+function first_summary(df, keys, groups, mutations)
+    rows = group_first_rows(groups)
+    out = gather_rows(df, rows, keys)
+    for m in mutations
+        out[!, m.name] = df[rows, only(m.inputs)]
+    end
+    out
 end
 
 reduction(m::Mutation) = m.f::AcrossReduction
@@ -194,6 +209,11 @@ function summarise_mutations(source, keys, mutations::Vector{Mutation}, temporar
     if groups isa GroupedDataFrame && df isa DataFrame && isempty(colmetadatakeys(df)) &&
        isdisjoint(keys, outputs) && any(is_kernel, mutations)
         return mixed_summary(df, keys, groups, mutations, outputs)
+    end
+    # Only plain scalar projections can bypass callback validation and type widening.
+    if groups isa GroupedDataFrame && length(groups) > 0 && isempty(colmetadatakeys(df)) &&
+       all(m -> scalar_first(df, m), mutations)
+        return first_summary(df, keys, groups, mutations)
     end
     specs = summary_specs(df, mutations)
     out = if by === keys && isdisjoint(keys, outputs)

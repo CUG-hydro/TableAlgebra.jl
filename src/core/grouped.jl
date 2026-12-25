@@ -118,6 +118,21 @@ function group_row_views(groups)
     [view(rows, starts[i]:stops[i]) for i in eachindex(starts)]
 end
 
+# Read one representative per group without materializing the row permutation.
+function group_first_rows(groups)
+    ids = groups.groups
+    remaining = length(groups)
+    rows = zeros(Int, remaining)
+    @inbounds for i in eachindex(ids)
+        id = ids[i]
+        id > 0 && iszero(rows[id]) || continue
+        rows[id] = i
+        remaining -= 1
+        iszero(remaining) && break
+    end
+    rows
+end
+
 # Share this kernel between grouped mutations and compound summaries.
 @noinline reduce_groups(f, col, groups) = [f(view(col, rows)) for rows in groups]
 

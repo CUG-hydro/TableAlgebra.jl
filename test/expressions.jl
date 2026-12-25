@@ -157,14 +157,24 @@ end
     end
 end
 
+struct DateFormatProbe <: Dates.AbstractDateToken
+    marker::Char
+    calls::Vector{Tuple{Dates.Date,Char}}
+end
+
+function Dates.format(io::IO, token::DateFormatProbe, date::Dates.Date, ::Dates.DateLocale)
+    push!(token.calls, (date, token.marker))
+    print(io, token.marker)
+end
+
 @testset "date_format" begin
     en = Dates.ENGLISH
     locale = Dates.DateLocale(uppercase.(en.months), en.months_abbr, en.days_of_week, en.days_of_week_abbr)
     for dates in ([Dates.Date(2024, 2, 29)], [Dates.DateTime(2024, 2, 29, 12, 34, 56)])
-        for pattern in ("yyyy-mm", "yyyy.mm", "yyyy/mm", "U yyyy", "yyyy年mm月dd日")
+        for pattern in ("", "yyyy-mm", "yyyy.mm", "yyyy/mm", "U yyyy", "yyyy年mm月dd日", raw"yyyy\ymm\m")
             fmt = Dates.DateFormat(pattern, locale)
-            @test date_format(dates, fmt) == Dates.format.(dates, fmt)
-            @test date_format(dates[1], pattern) == Dates.format(dates[1], pattern)
+            @test (@inferred date_format(dates, fmt)) == Dates.format.(dates, fmt)
+            @test (@inferred date_format(dates[1], pattern)) == Dates.format(dates[1], pattern)
         end
         @test date_format(dates[1:0], "yyyy-mm") isa Vector{String}
     end
@@ -172,6 +182,16 @@ end
     df = DataFrame(t=[Dates.Date(2024, 2, 29), missing])
     @test isequal(date_format(view(df.t, :), "yyyy.mm"), ["2024.02", missing])
     @test isequal((@dplyr df mutate(label=date_format(t, "yyyy.mm"))).label, ["2024.02", missing])
+    let date_format = (dates, _) -> fill(:local, length(dates))
+        @test (@dplyr df mutate(label=date_format(t, "yyyy.mm"))).label == [:local, :local]
+    end
+
+    calls = Tuple{Dates.Date,Char}[]
+    tokens = (DateFormatProbe('a', calls), DateFormatProbe('b', calls))
+    fmt = Dates.DateFormat{:probe,typeof(tokens)}(tokens, en)
+    d1, d2 = Dates.Date(2024, 2, 29), Dates.Date(2024, 3, 1)
+    @test isequal(date_format([d1, missing, d2], fmt), ["ab", missing, "ab"])
+    @test calls == [(d1, 'a'), (d1, 'b'), (d2, 'a'), (d2, 'b')]
 end
 
 @testset "Dense column broadcasts" begin
