@@ -113,6 +113,7 @@ Use [`na_rm=true`](summaries.qmd#na-rm) with these four reductions to skip both 
 | [`pivot_longer()`](reshape.qmd#pivot-longer) | Turn multiple columns into rows with name and value columns. |
 | [`pivot_wider()`](reshape.qmd#pivot-wider) | Turn values in a name column into new column names. |
 | [`nest()`](reshape.qmd#nest) | Collect selected columns into a column of nested tables. |
+| [`unnest()`](reshape.qmd#unnest) | Expand a column of nested tables into rows and columns. |
 | [`unnest_longer()`](reshape.qmd#unnest-longer) | Expand elements of a nested column into rows. |
 | [`unnest_wider()`](reshape.qmd#unnest-wider) | Expand fields of a nested column into columns. |
 

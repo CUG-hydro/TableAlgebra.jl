@@ -68,7 +68,8 @@ end
                            y_total=[4., 7.], text=["A", "B"], lo=[4., 2.])
     @test eltype(out.rows) === UInt32
     @test_throws ArgumentError @dplyr df summarise(across(y, identity))
-    @test_throws ArgumentError @dplyr df summarise(across(y, v -> DataFrame(y=v)))
+    nested = @dplyr df summarise(across(y, v -> DataFrame(y=v)))
+    @test only(nested.y) == DataFrame(y=df.y)
     collected = @dplyr df summarise(across(y, Ref))
     @test only(collected.y) == df.y
 
@@ -173,4 +174,17 @@ end
     @test calls[] == 1
     wrapped = @dplyr df |> group_by(k) |> summarise(values=wrap_group(x))
     @test wrapped.values == [[3], [2, 4], [1]] && calls[] == 4
+end
+
+@testset "Table-valued summaries" begin
+    df = DataFrame(k=[2, 1, 2], x=[10, 20, 30])
+    calls = Int[]
+    table(x) = (push!(calls, first(x)); DataFrame(value=x))
+    nested = @dplyr df |> group_by(k) |> summarise(rows=table(x), total=sum(x))
+    @test nested.rows == [DataFrame(value=[20]), DataFrame(value=[10, 30])]
+    @test nested.total == [20, 40] && calls == [20, 10]
+    @test (@dplyr nested |> unnest(rows)) ==
+        DataFrame(k=[1, 2, 2], total=[20, 40, 40], value=[20, 10, 30])
+    @test only((@dplyr df |> summarise(rows=table(x))).rows) == DataFrame(value=df.x)
+    @test calls == [20, 10, 10]
 end

@@ -137,7 +137,7 @@ function table_query(input, calls; native=true, post=true)
             text_columns_expr(table, verb, args)
         elseif verb in (:clean_names, :glimpse, :summary)
             inspect_expr(table, verb, args)
-        elseif verb in (:nest, :unnest_longer, :unnest_wider)
+        elseif verb in (:nest, :unnest, :unnest_longer, :unnest_wider)
             nest_expr(table, verb, args)
         elseif verb === :filter
             table_filter_expr(table, call, args)

@@ -59,7 +59,7 @@ long = DataFrame(site=["B", "A", "B"], shift=["night", "day", "day"],
 
 Columns not selected into any nested table become outer identifiers. The result has one row per distinct combination of these identifiers, in first-seen order unless `_by` reorders the rows. Each new column holds a `DataFrame` with the selected columns for that combination, in original row order. If all columns are nested, a nonempty ungrouped input becomes one outer row.
 
-Existing groups and their drop policy are retained; their keys must remain outside the nested tables, as must any `_by` columns. Without existing groups, the result is an ungrouped `DataFrame`. See [`group_by()`](groups.qmd#group-by). To expand nested tables, use [`unnest_longer()`](#unnest-longer) to create rows and [`unnest_wider()`](#unnest-wider) to turn the resulting named tuples into columns.
+Existing groups and their drop policy are retained; their keys must remain outside the nested tables, as must any `_by` columns. Without existing groups, the result is an ungrouped `DataFrame`. See [`group_by()`](groups.qmd#group-by). Use [`unnest()`](#unnest) to expand the nested tables.
 
 ```{julia}
 using DataFrames, TableAlgebra
@@ -74,6 +74,23 @@ The first cell in `data` holds both readings for site B:
 ```{julia}
 nested.data[1]
 ```
+
+## `unnest()` {#unnest}
+
+**Usage:** `@dplyr table |> unnest(column; keep_empty=false, names_sep=nothing)`
+
+Select one column of tables, such as the result of [`nest()`](#nest) or a table-valued [`summarise()`](summaries.qmd#summarise). Each inner row becomes one output row, repeating the outer columns. Inner columns are matched by name. Absent fields are filled with `missing`.
+
+- `keep_empty=true` keeps one row for an empty table or a `missing` cell. By default these cells contribute no rows.
+- `names_sep="_"` prefixes inner names with the selected column name, for example `data_flow`. Use this to avoid conflicts with outer names.
+
+Rows follow the order of the outer table, then the order within each cell. Unselected grouping keys and their drop policy are retained.
+
+```{julia}
+@dplyr nested |> unnest(data)
+```
+
+Both readings for site B come before site A, even though the original rows were interleaved.
 
 ## `unnest_longer()` {#unnest-longer}
 

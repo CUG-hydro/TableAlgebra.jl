@@ -1,7 +1,13 @@
 function nest_expr(table, verb, args)
     options, positional = Dict{Symbol,Any}(), Any[]
     labels, nests = Symbol[], Any[]
-    allowed = verb === :unnest_longer ? (:keep_empty, :indices_include) : (:names_sep,)
+    allowed = if verb === :unnest_longer
+        (:keep_empty, :indices_include)
+    elseif verb === :unnest
+        (:keep_empty, :names_sep)
+    else
+        (:names_sep,)
+    end
     for arg in args
         if Meta.isexpr(arg, :kw, 2) || Meta.isexpr(arg, :(=), 2)
             key, value = arg.args
@@ -33,6 +39,11 @@ function nest_expr(table, verb, args)
         indices = esc(get(options, :indices_include, nothing))
         return :(unnest_longer_table($table, $specs; keep_empty=$keep, indices_include=$indices))
     end
+    if verb === :unnest
+        keep = esc(get(options, :keep_empty, false))
+        sep = esc(get(options, :names_sep, nothing))
+        return :(unnest_table($table, $specs, $keep, $sep))
+    end
     sep = esc(get(options, :names_sep, "_"))
     :(unnest_wider_table($table, $specs; names_sep=$sep))
 end
@@ -61,6 +72,49 @@ function nest_table(table, labels, specs, by_specs)
         out = out[sortperm(groupindices(groupby(out, by; sort=false))), :]
     end
     regroup_like(out, table)
+end
+
+function unnest_table(table, specs, keep_empty::Bool, names_sep::Union{AbstractString,Nothing})
+    df = plain_table(table)
+    columns = selection_columns(df, specs)
+    length(columns) == 1 || throw(ArgumentError("unnest requires one table-valued column"))
+    col = only(columns)
+
+    cells = df[!, col]
+    frames = AbstractDataFrame[]
+    rows, inner_rows = Int[], Int[]
+    offset = 0
+    for (i, cell) in enumerate(cells)
+        if cell isa AbstractDataFrame
+            push!(frames, cell)
+            n = nrow(cell)
+        elseif ismissing(cell)
+            n = 0
+        else
+            throw(ArgumentError("unnest requires table or missing cells in $col"))
+        end
+        if keep_empty && iszero(n)
+            push!(rows, i)
+            push!(inner_rows, 0)
+        else
+            append!(rows, Iterators.repeated(i, n))
+            keep_empty && append!(inner_rows, (offset + 1):(offset + n))
+        end
+        offset += n
+    end
+
+    inner = reduce(vcat, frames; cols=:union)
+    if !isnothing(names_sep)
+        rename!(name -> string(col, names_sep, name), inner)
+    end
+    # Gather each inner column only when an empty cell needs a missing row.
+    if keep_empty && length(rows) != offset
+        padded = [map(i -> iszero(i) ? missing : values[i], inner_rows) for values in eachcol(inner)]
+        inner = DataFrame(padded, propertynames(inner); copycols=false)
+    end
+    ids = setdiff(propertynames(df), columns)
+    out = isempty(ids) ? inner : hcat(df[rows, ids], inner; copycols=false)
+    regroup(out, setdiff(group_keys(table), columns), drop_policy(table))
 end
 
 longer_sequence(x) = (x,)

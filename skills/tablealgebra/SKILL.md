@@ -51,7 +51,7 @@ description: 使用 TableAlgebra.jl 编写、精简或审查 Julia 表格处理�
 | 按键保留匹配或未匹配的行   | `semi_join`、`anti_join`                             | `anti_join(bad; by=group_name)`          |
 | 按行或列拼表               | `bind_rows`、`bind_cols`                             | `bind_rows(other)`                       |
 | 宽长转换                   | `pivot_longer`、`pivot_wider`                        | `pivot_longer(Q_min:Q_max)`              |
-| 嵌套、展开                 | `nest`、`unnest_longer`、`unnest_wider`              | `unnest_longer(data)`                    |
+| 嵌套、展开                 | `nest`、`unnest`、`unnest_longer`、`unnest_wider`    | `unnest(data)`                           |
 | 拆分、合并文本             | `separate`、`separate_rows`、`unite`                 | `separate_rows(tags; sep=",")`           |
 | 删除或填补缺失值           | `drop_missing`、`fill_missing`                       | `drop_missing(Q)`                        |
 | 查看数据、清理列名         | `summary`、`glimpse`、`clean_names`                  | `glimpse()`                              |

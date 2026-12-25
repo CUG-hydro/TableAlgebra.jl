@@ -65,14 +65,14 @@ function (r::AcrossReduction)(x)
     op === :mean ? value / count : value
 end
 
-# A summary produces one cell per group. Ref opts in to storing a collection in that cell.
+# A summary stores a nested table in one cell. Arrays still require an explicit Ref.
 struct AcrossScalar <: Function
     mutation::Mutation
 end
 
 function (s::AcrossScalar)(xs...)
     value = s.mutation(xs...)
-    value isa Union{AbstractArray,AbstractDataFrame} &&
+    value isa AbstractArray &&
         throw(ArgumentError("summary $(s.mutation.name) must return one value per group; use Ref to store a collection"))
     value isa Ref ? value : Ref(value)
 end

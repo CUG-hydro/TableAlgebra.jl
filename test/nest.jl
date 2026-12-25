@@ -32,6 +32,27 @@
     @test_throws ArgumentError macroexpand(@__MODULE__, :(@dplyr df nest(data=x, data=y)))
 end
 
+@testset "unnest" begin
+    df = DataFrame(id=[2, 1, 3, 2], data=[DataFrame(x=11:12), DataFrame(x=Int[]),
+        missing, DataFrame(y=[13])])
+    expected = DataFrame(id=[2, 2, 2], x=[11, 12, missing], y=[missing, missing, 13])
+    @test isequal(@dplyr(df |> unnest(data)), expected)
+    @test isequal(@dplyr(df |> unnest(data; keep_empty=true)),
+        DataFrame(id=[2, 2, 1, 3, 2], x=[11, 12, missing, missing, missing],
+                  y=[missing, missing, missing, missing, 13]))
+    @test isequal(@dplyr(df |> unnest(data; names_sep="_")),
+        rename(expected, :x => :data_x, :y => :data_y))
+    @test (@dplyr df[1:0, :] unnest(data)) == DataFrame(id=Int[])
+    @test (@dplyr df[2:2, :] unnest(data)) == DataFrame(id=Int[], x=Int[])
+    @test (@dplyr DataFrame(data=[DataFrame(x=[1])]) unnest(data)) == DataFrame(x=[1])
+    grouped = @dplyr df |> group_by(id; drop=false) |> unnest(data)
+    @test groupcols(grouped) == [:id]
+    @test DataFrames.metadata(parent(grouped), "dplyr.drop") === false
+    @test isequal(parent(grouped), expected)
+    @test_throws ArgumentError @dplyr df unnest(id)
+    @test_throws ArgumentError @dplyr df unnest(id, data)
+end
+
 @testset "unnest_longer" begin
     df = DataFrame(id=1:5, a=Any[[1, 2], missing, Int[], 8, [missing]],
                    b=Any[(3, 4, 5), Int[], missing, 9:10, ()])
