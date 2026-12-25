@@ -1,0 +1,128 @@
+---
+title: Pipelines and expressions
+---
+
+## `@dplyr` {#dplyr}
+
+Apply one or more table verbs to a DataFrames.jl table. Each verb receives the result of the previous one. The macro interprets verb names such as `filter` and `group_by`; these are not standalone TableAlgebra functions.
+
+### Usage
+
+| Form | Syntax |
+|---|---|
+| Single verb, table as first argument | `@dplyr verb(table, args...; options...)` |
+| Single verb, table before the call | `@dplyr table verb(args...; options...)` |
+| Pipeline | `@dplyr table |> verb(...) |> next_verb(...)` |
+| Block | `@dplyr table begin verb(...); next_verb(...) end` |
+
+### Arguments
+
+- `table`: A `DataFrame`, a view such as a `SubDataFrame`, or a `GroupedDataFrame`. The input can be an expression, such as `view(obs, 1:2, :)`.
+- `verb`, `args`, `options`: A supported table verb and its arguments. A verb defines which positions accept column names, [selectors](selectors.qmd), [column expressions](#expressions), or ordinary Julia arguments. In a pipe or block, omit the input table from each verb call.
+- `julia_only`: Optional prefix before the query, accepted in all forms. Use the literal `julia_only=true` to run without Rust, or `julia_only=false` for the default behavior. By default, supported work can use the optional TidyPolars backend if it is loaded; otherwise the query runs in Julia.
+
+### Return value and grouping
+
+The result is the value returned by the last verb. Table verbs typically return a `DataFrame` or `GroupedDataFrame`; [`pull()`](columns.qmd#pull) returns a vector, and [`glimpse()`](inspect.qmd#glimpse) prints a preview and returns `nothing`. Use non-table results at the end of a pipeline.
+
+[`group_by()`](groups.qmd#group-by) creates persistent groups without collapsing rows. Verbs such as [`filter()`](rows.qmd#filter) and [`mutate()`](mutate.qmd#mutate) retain the grouping keys and evaluate column expressions within each group. [`ungroup()`](groups.qmd#ungroup) removes grouping; [`summarise()`](summaries.qmd#summarise) returns an ungrouped `DataFrame` with one row per group (or one row for the whole ungrouped input).
+
+On an ungrouped table, `filter()`, `mutate()`, `transmute()`, and `summarise()` also accept [temporary grouping with `by=`](groups.qmd#by), for example `by=site` or `by=c(site, year)`. It applies to just that verb, and the result is ungrouped.
+
+### Examples
+
+Run the examples on this page in order in the same Julia session.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(site=["B", "A", "B", "A"],
+                flow=[12.0, 20.0, 24.0, 30.0],
+                limit=[15.0, 22.0, 25.0, 29.0])
+```
+
+```{julia}
+high = @dplyr filter(obs, flow > 15)
+high.flow
+```
+
+```{julia}
+same = @dplyr obs filter(flow > 15)
+same == high
+```
+
+```{julia}
+peaks = @dplyr obs |>
+    filter(flow > 15) |>
+    group_by(site) |>
+    summarise(peak=maximum(flow), readings=n())
+```
+
+```{julia}
+peaks_julia = @dplyr julia_only=true obs begin
+    filter(flow > 15)
+    group_by(site)
+    summarise(peak=maximum(flow), readings=n())
+end
+peaks_julia == peaks
+```
+
+```{julia}
+# Temporary grouping lists sites in order of first appearance.
+local_peaks = @dplyr summarise(obs, peak=maximum(flow); by=site)
+```
+
+## External values with `!!` {#external}
+
+In a column expression, a bare name such as `limit` refers to a column, even if a Julia variable with the same name exists. Use `!!limit` to read the variable from the scope that calls `@dplyr`. Use `!!(expression)` to evaluate a Julia expression in that scope. Function names in ordinary Julia calls resolve in the caller's scope and do not need `!!`.
+
+In a column expression, `!!` supplies a value rather than looking up a column by name. In a selector position, such as `select(!!cols)`, the supplied value is instead [used as a selector](selectors.qmd#inject).
+
+```{julia}
+limit = 15.0
+fixed = @dplyr obs |> filter(flow > !!limit) |> pull(flow)
+```
+
+```{julia}
+site_specific = @dplyr obs |> filter(flow > limit) |> pull(flow)
+```
+
+```{julia}
+sites = ["A"]
+stricter = @dplyr obs |> filter(flow > !!(limit + 5), site in !!sites) |> pull(flow)
+```
+
+## Expressions and broadcasting {#expressions}
+
+In column expressions, the following Julia calls and operators work elementwise without dots:
+
+| Category | Calls and operators |
+|----------|------------------------------|
+| Arithmetic | `+`, `-`, `*`, `/`, `^`, `%` |
+| Numeric functions | `abs`, `abs2`, `sqrt`, `log`, `exp` |
+| Predicates | `ismissing`, `isnan`, `isfinite`, `isinf`, `isequal`, `isodd`, `iseven` |
+| Text tests | `startswith`, `endswith`, `contains`, `occursin` |
+| Value selection | `ifelse`, [`coalesce`](helpers.qmd#coalesce) |
+| Logical and bitwise | `!`, `&`, `|`, `&&`, `||` |
+| Comparisons | `>`, `>=`, `<`, `<=`, `==`, `!=` |
+| Membership | `in`, `∈`, `∉` |
+
+- Membership tests each left-hand value against the same right-hand collection. Chained comparisons such as `a < x <= b` combine the adjacent comparisons elementwise. `&&` and `||` do not short-circuit.
+- The comparison operators in the table yield `missing` if either operand is `missing` or `NaN`. [`filter()`](rows.qmd#filter) keeps only rows with a `true` condition. Julia's `ifelse` requires a Boolean condition; use [`if_else()`](helpers.qmd#if-else) when the condition can be `missing`.
+- Bare `missing`, `nothing`, `NaN`, and `Inf` resolve as Julia values, not column names.
+- Automatic broadcasting of ordinary calls applies only to unqualified names called without keyword arguments. Keyword values are evaluated in the caller's scope, not as column expressions.
+- An ordinary Julia function call that is not broadcast receives whole columns, or the column values for the current group. Use `f.(x)` to call a scalar function elementwise. Reducers such as `mean(x)` see the current group even inside an elementwise expression such as `x - mean(x)`.
+- In [`mutate()`](mutate.qmd#mutate), a scalar result is repeated for the rows it applies to; a vector result must supply one value per row in the table or group. Later assignments can use columns created earlier in the same call.
+
+```{julia}
+flow_span(x) = maximum(x) - minimum(x)
+to_litres_per_second(x) = 1000 * x
+
+annotated = @dplyr obs |>
+    group_by(site) |>
+    mutate(deviation=flow - mean(flow), span=flow_span(flow),
+           flow_lps=to_litres_per_second.(flow)) |>
+    ungroup()
+
+@dplyr annotated |> select(site, flow, deviation, span, flow_lps)
+```

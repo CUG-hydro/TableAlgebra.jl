@@ -1,0 +1,152 @@
+---
+title: "Grouping and counts"
+---
+
+Use `group_by()` when multiple steps should work within the same groups, `by=` when only one step needs groups, and `count()` when you only need a frequency table. Except for `group_key()`, these forms are used inside [`@dplyr`](pipeline.qmd#dplyr), either in a pipeline or as a single call such as `@dplyr count(obs, site)`.
+
+## `group_by()` {#group-by}
+
+```text
+group_by(keys...; add=false, drop=<input policy>)
+```
+
+- **`keys...`**: Bare column names or named expressions such as `high = flow > 10`. Pass keys in the order you want them used. Named expressions are computed over the whole input, even when it is already grouped. To compute a key within existing groups, first create it with [`mutate()`](mutate.qmd#mutate) and then group by the new column.
+- **`add`**: Replace the current keys by default. Use `true` to append new keys to the existing ones, without duplicates.
+- **`drop`**: Whether subsequent [counts](#count) should omit unused categorical levels. Defaults to `true` for ungrouped inputs and inherits the policy from grouped inputs. `drop=false` records a policy; it does not create empty groups in the returned table.
+
+Returns a `GroupedDataFrame` when there are grouping keys, or an ungrouped table when there are none. Grouping by existing columns does not copy or reorder their rows. Group iteration is in sorted key order; rows within a group keep their input order. `missing` is an observed key, not a row to discard; it sorts after nonmissing keys. Use `groupcols(g)` or `keys(g)` to inspect a grouped table.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+obs = DataFrame(site=["B", "A", "B", "A"], flow=[6, 12, 14, 8])
+g = @dplyr obs |> group_by(site) |> group_by(high = flow > 10; add=true)
+display(groupcols(g))
+display(parent(g).site)
+
+@dplyr g |> summarise(records = n())
+```
+
+## `ungroup()` {#ungroup}
+
+```text
+ungroup()
+```
+
+Removes all grouping keys without dropping their columns or changing the row order. This verb takes no arguments and leaves ungrouped input unchanged. It returns the underlying ungrouped table (not a copy); if a DataFrames group view excludes rows, it returns only the rows in that view.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(site=["A", "B", "A"], flow=[10.0, 30.0, 20.0])
+@dplyr obs |>
+    group_by(site) |>
+    mutate(site_gap = flow - mean(flow)) |>
+    ungroup() |>
+    mutate(overall_gap = flow - mean(flow))
+```
+
+## Temporary grouping with `by=` {#by}
+
+```text
+summarise(...; by=nothing)
+mutate(...; by=nothing)
+transmute(...; by=nothing)
+filter(...; by=nothing)
+```
+
+`by` selects existing columns for just one operation. Use a bare column name, a list such as `c(site, year)`, or a [column selector](selectors.qmd) such as `starts_with("station_")`. Unlike `group_by()`, `by` does not compute new keys. `by=nothing` is equivalent to omitting the option; an empty selection such as `by=c()` selects no keys. A `by` selector is not allowed on an already grouped table: either use its existing groups or call [`ungroup()`](#ungroup) first.
+
+The result has no grouping. [`mutate()`](mutate.qmd#mutate), [`transmute()`](mutate.qmd#transmute), and [`filter()`](rows.qmd#filter) keep input row order; [`summarise()`](summaries.qmd#summarise) outputs groups in their order of first appearance, not sorted key order.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(site=["B", "A", "B", "A"], year=[2024, 2024, 2024, 2025],
+                flow=[4.0, 1.0, 8.0, 3.0])
+@dplyr obs |> summarise(avg = mean(flow); by=c(site, year))
+```
+
+```{julia}
+@dplyr obs |> filter(flow > mean(flow); by=site)
+```
+
+## `group_key()` {#group-key}
+
+```text
+group_key(v)
+```
+
+Pre-encodes string values for repeated grouping. `v` must be an `AbstractVector{String}` or an `AbstractVector{Union{Missing,String}}`. This exported Julia function is called outside `@dplyr`; it does not create groups or return a table of distinct keys.
+
+Returns a read-only vector of the same length, with the same values and row order, including `missing`. The encoding is a snapshot: changing the source vector does not update it. Re-encode when the underlying keys change. Use this as an optional optimization, not as a prerequisite for grouping strings.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+obs = DataFrame(site=["B", missing, "A", "B"])
+sites = obs[!, :site]
+obs[!, :site] = group_key(sites)
+sites[1] = "C"
+collect(obs.site)
+```
+
+```{julia}
+@dplyr obs |> group_by(site) |> summarise(records = n())
+```
+
+## `count()` {#count}
+
+```text
+count(keys...; wt=nothing, sort=false, name=nothing, drop=<input policy>)
+```
+
+Counts rows for each combination of existing and supplied keys. With no keys on an ungrouped table it returns one row for the whole input, even if it is empty.
+
+- **`keys...`**: Bare column names or named expressions, as in [`group_by()`](#group-by). Existing grouping keys come first; the extra keys are used only for this count.
+- **`wt`**: A bare numeric column name, not a weight expression. With `wt=nothing`, count rows. Otherwise sum the weights, ignoring `missing` and `NaN`; the total is zero if there are no valid weights. Infinities are not skipped.
+- **`sort`**: With `true`, order output rows by descending count or total, with `NaN` totals last. By default observed groups are sorted by key; when expanding categorical levels, their declared order is used.
+- **`name`**: An output name, supplied as a string or symbol. By default use `n`, appending `n` until the name does not collide with a key (`nn`, `nnn`, …). Choose a fresh explicit name: a name matching a key replaces its values.
+- **`drop`**: Inherit the input's grouping policy (`true` by default). Set `false` to include unused declared categorical levels with zero counts or totals. This does not invent levels for ordinary columns; a noncategorical key within an empty parent group is represented by `missing`.
+
+Returns the keys and the count column. An ungrouped input returns a `DataFrame`; a grouped input returns a `GroupedDataFrame` with just the original grouping columns. For grouped output, `sort=true` sorts the table's rows, not the order in which its groups are visited.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+samples = DataFrame(site=["B", "A", "B", "B", "A"], liters=[2.5, 4.0, missing, NaN, 3.0])
+@dplyr samples |> count(site; sort=true)
+```
+
+```{julia}
+@dplyr samples |> count(site; wt=liters, name="total_liters", sort=true)
+```
+
+With a categorical column (requires CategoricalArrays.jl), report zeros for declared levels with no records:
+
+```{julia}
+using CategoricalArrays, DataFrames, TableAlgebra
+
+samples = DataFrame(site=categorical(["B", "B", "A"]; levels=["A", "B", "C"]))
+@dplyr samples |> count(site; drop=false)
+```
+
+## `tally()` {#tally}
+
+```text
+tally(; wt=nothing, sort=false, name=nothing)
+```
+
+Counts rows or sums weights within the current groups. It accepts no grouping columns; use [`count()`](#count) to supply keys. `wt`, `sort`, and `name` have the same meanings as in `count()`. Unused categorical levels are included only if the input's grouping policy is `drop=false`.
+
+Returns the current keys plus the count or total. With no keys it returns one row. With one key it returns an ungrouped `DataFrame`; with multiple keys it keeps all but the last as grouping columns, although the last key is still present in the result. Use `count()` with no new keys to retain all the input groups, or [`summarise(rows = n())`](summaries.qmd#summarise) to remove all grouping.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+samples = DataFrame(site=["A", "A", "A", "B"], year=[2024, 2024, 2025, 2025],
+                    liters=[3.0, 4.0, 5.0, 6.0])
+annual = @dplyr samples |> group_by(site, year) |> tally(wt=liters, name=:total_liters)
+display(groupcols(annual))
+parent(annual)
+```

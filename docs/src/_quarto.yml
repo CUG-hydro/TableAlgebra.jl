@@ -1,0 +1,66 @@
+project:
+  type: book
+
+book:
+  title: TableAlgebra.jl
+  repo-url: https://github.com/CUG-hydro/TableAlgebra.jl
+  back-to-top-navigation: true
+  # Populate Chapters from the book order without a second visible sidebar.
+  sidebar:
+    id: chapters
+    title: Chapters
+  navbar:
+    pinned: true
+    collapse-below: md
+    left:
+      - text: Getting started
+        href: getting-started.qmd
+      - text: Reference
+        href: reference/index.qmd
+      - sidebar:chapters
+  chapters:
+    - index.qmd
+    - getting-started.qmd
+    - part: Reference
+      chapters:
+        - reference/index.qmd
+        - reference/pipeline.qmd
+        - reference/rows.qmd
+        - reference/columns.qmd
+        - reference/selectors.qmd
+        - reference/mutate.qmd
+        - reference/groups.qmd
+        - reference/summaries.qmd
+        - reference/joins.qmd
+        - reference/reshape.qmd
+        - reference/text.qmd
+        - reference/missing.qmd
+        - reference/inspect.qmd
+        - reference/helpers.qmd
+  search:
+    location: navbar
+    type: textbox
+    keyboard-shortcut: ["/"]
+
+lang: en
+language:
+  search-text-placeholder: Search docs
+engine: julia
+
+execute:
+  cache: false
+  freeze: false
+  error: false
+
+format:
+  html:
+    theme: [default, theme.scss]
+    number-sections: false
+    toc: true
+    toc-title: On this page
+    sidebar: false
+    code-overflow: scroll
+    grid:
+      sidebar-width: 0px
+      body-width: 800px
+      margin-width: 270px

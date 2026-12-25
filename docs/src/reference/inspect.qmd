@@ -1,0 +1,75 @@
+---
+title: Inspect and clean tables
+---
+
+Use these verbs inside [`@dplyr`](pipeline.qmd#dplyr) to profile a table, preview its values, or standardize its column names.
+
+## `summary()` {#summary}
+
+Return descriptive statistics and value counts for each selected column.
+
+**Usage:** `summary(cols...)`.
+
+- `cols`: Column selectors. With no selectors, summarize every column. The output follows selection order.
+
+The result is an ungrouped `DataFrame` with one row per selected column. The `column` field holds its name as a string. The six statistics are `min`, `q1` (25th percentile), `median`, `mean`, `q3` (75th percentile), and `max`. These statistics use non-missing values in columns typed as real numbers (including real-number columns that allow `missing`); all six are `nothing` for nonnumeric or entirely missing columns. A column typed as `Any` is not treated as numeric just because it contains numbers.
+
+Every selected column gets `non_missing_values`, `missing_values`, `total_values`, and `unique_values` (distinct non-missing values). `NaN` is counted as non-missing and is not removed before computing statistics.
+
+For grouped input, `summary()` pools all active rows into one profile, even when the input is a subset of groups. To compute statistics separately for each group, use [`summarise()`](summaries.qmd#summarise).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+samples = DataFrame(ph=[6.0, missing, 7.0, 8.0], site=["lake", "lake", "river", "river"])
+profile = @dplyr samples |> summary(ph, site)
+
+select(profile, :column, :median, :missing_values, :unique_values)
+```
+
+The blank `median` for `site` represents `nothing`.
+
+See [`glimpse()`](#glimpse) for a printed preview rather than a statistics table.
+
+## `glimpse()` {#glimpse}
+
+Print a compact, column-by-column preview to standard output.
+
+**Usage:** `glimpse()`, `glimpse(width)`, or `glimpse(; width=80)`.
+
+- `width`: Maximum number of characters per column preview line, including the name and element type. Must be a nonnegative integer. The row, column, and group headers are not clipped by it.
+
+The preview shows row and column counts, then the name, element type, and initial values of each column. For grouped input, it also prints the grouping keys and number of groups, counts only active rows, and previews values in group iteration order. Preview lines are truncated without an ellipsis; `width` counts characters, not terminal display cells.
+
+`glimpse()` returns `nothing`, not the input table. Use it at the end of a pipeline or on a saved intermediate result.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+checks = DataFrame(status=["ok", "review"])
+@dplyr checks |> glimpse(width=38)
+```
+
+## `clean_names()` {#clean-names}
+
+Normalize column names to a consistent style.
+
+**Usage:** `clean_names()`, `clean_names(case)`, or `clean_names(; case="snake_case")`.
+
+- `case`: Either `"snake_case"` (the default) or `"camelCase"`.
+
+The verb strips accent marks, treats whitespace and common punctuation as word boundaries, and replaces `%` and `#` with words. In `"snake_case"`, it also splits lowercase-to-uppercase transitions and joins lowercase words with underscores. In `"camelCase"`, it joins words with a lowercase initial letter on the result. Collisions receive suffixes such as `_1` without reusing an existing name.
+
+The result is a new table with the same data and column order. Grouped input stays grouped, with the key names updated and the original active groups and their order retained. Use the cleaned names to refer to columns later in the pipeline.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+samples = DataFrame("Café ID" => [1, 1, 2], "Mean flow" => [2.0, 3.0, 5.0])
+cleaned = @dplyr samples |> group_by(var"Café ID") |> clean_names()
+
+display(names(parent(cleaned)))
+groupcols(cleaned)
+```
+
+See [`group_by()`](groups.qmd#group-by) for grouping and [`select()`](columns.qmd#select) to target specific columns by name.

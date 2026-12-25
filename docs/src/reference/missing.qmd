@@ -1,0 +1,71 @@
+---
+title: Missing values
+---
+
+Remove incomplete rows, carry observed values forward or backward, or substitute a fallback. These operations target Julia's `missing`, not floating-point `NaN`.
+
+## `drop_missing()` {#drop-missing}
+
+Keep only rows with no missing values in the selected columns.
+
+**Usage:** `drop_missing(cols...)` inside [`@dplyr`](pipeline.qmd#dplyr).
+
+- `cols`: Column selectors to check. With no selectors, check every column, including grouping keys.
+
+A row is removed if **any** checked value is `missing`. `NaN` is kept. The result keeps all columns and the order of surviving rows, and retains grouping by the original keys. Selected columns may have `Missing` removed from their element type.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(day=1:4, flow=[0.4, missing, NaN, 0.8], note=[missing, "offline", "sensor", "ok"])
+@dplyr readings |> drop_missing(flow)
+```
+
+Use [`fill_missing()`](#fill-missing) or [`replace_missing()`](#replace-missing) to keep the rows and fill their missing values instead.
+
+## `fill_missing()` {#fill-missing}
+
+Fill missing entries from the nearest preceding or following non-missing value in the same column.
+
+**Usage:** `fill_missing(cols..., direction)` or `fill_missing(direction)` inside [`@dplyr`](pipeline.qmd#dplyr).
+
+- `cols`: Column selectors. If omitted, fill all non-key columns. Grouping columns are never filled, even if selected explicitly.
+- `direction`: A required final positional argument: `"down"` carries earlier values forward, and `"up"` carries later values backward.
+
+The result preserves the number and order of rows and columns and does not modify the input. Each column is filled independently in the current row order, and filling restarts for each group. Missing entries with no non-missing value in the chosen direction remain missing. `NaN` can be carried into a missing entry. Use [`arrange()`](rows.qmd#arrange) first if the input is not already in the intended order.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["a", "b", "a", "b"], day=[1, 1, 2, 2], level=[12, missing, missing, 8])
+@dplyr readings |>
+    group_by(site) |>
+    fill_missing(level, "down") |>
+    ungroup()
+```
+
+Use [`group_by()`](groups.qmd#group-by) to keep values from crossing group boundaries, or [`replace_missing()`](#replace-missing) to use a fixed fallback instead.
+
+## `replace_missing()` {#replace-missing}
+
+Replace missing entries in a vector, or use the helper in a column expression.
+
+**Usage:** `replace_missing(x, value)`.
+
+- `x`: An `AbstractVector` in ordinary Julia code, or a column expression inside `@dplyr`.
+- `value`: A scalar or broadcast-compatible vector of replacements. In a column expression this can be another column.
+
+The standalone function returns a new vector, equivalent to `coalesce.(x, value)`. In a column expression, the helper applies `coalesce` row by row, using corresponding values within each group. It leaves non-missing values unchanged, including `NaN`, and leaves an entry missing if its fallback is also missing. Unlike `fill_missing()`, it does not look at adjacent rows.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+replace_missing([3, missing, 5], 0)
+```
+
+```{julia}
+meters = DataFrame(observed=[8.1, missing, NaN], estimated=[8.0, 7.2, 6.5])
+@dplyr meters |> mutate(usage=replace_missing(observed, estimated))
+```
+
+See [`coalesce()`](helpers.qmd#coalesce) for more than one fallback, or [`missing_if()`](helpers.qmd#missing-if) to turn a sentinel value into `missing` first.

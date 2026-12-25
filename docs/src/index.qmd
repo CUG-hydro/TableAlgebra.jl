@@ -1,0 +1,15 @@
+---
+title: TableAlgebra.jl
+---
+
+TableAlgebra.jl brings dplyr-style pipelines to Julia DataFrames. Filter rows, transform columns, and summarize groups with `@dplyr`; the result works with the rest of the DataFrames ecosystem.
+
+- [Getting started](getting-started.qmd) walks through a complete analysis with runnable examples.
+- The [reference](reference/index.qmd) describes the verbs and helpers by task.
+
+```{julia}
+#| echo: false
+#| output: asis
+import DocumenterQuarto, TableAlgebra
+show(stdout, MIME"text/markdown"(), DocumenterQuarto.doc(TableAlgebra, Symbol("@dplyr")))
+```

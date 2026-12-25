@@ -1,0 +1,158 @@
+---
+title: "Join and bind tables"
+---
+
+Use a **join** to match rows by key, `bind_rows()` to append observations, or `bind_cols()` to put columns side by side. These verbs run inside [`@dplyr`](pipeline.qmd#dplyr). In the usage below, `x` is the table entering the pipeline and `y` is a second table.
+
+## Join keys and options {#join-keys}
+
+All six joins match on equality. You can write the keys as a second positional argument, `verb(y, key)`, or as `verb(y; by=key)`, but not both.
+
+| Keys | Example |
+|---|---|
+| One shared column | `by=site` |
+| Several shared columns | `by=[site, year]`, `by=(site, year)` |
+| Different column names | `by=site => station` (left name first) |
+| A mix of shared and different names | [`by=join_by(year, site == station)`](#join-by) |
+
+Key names can also be literal strings or symbols. If you omit `by`, the join uses **all** names shared by `x` and `y`, and errors if there are none. Specify keys explicitly so that adding a same-named column to both inputs does not change which rows match.
+
+- `na_matches=:na` (default) lets `missing` match `missing` in the corresponding key column. Use `:never` to prevent a match if any part of the key is `missing`, or `:error` to reject missing keys. This setting is about `missing`, not `NaN`. DataFrames does not allow `NaN` or negative zero in ordinary numeric join keys.
+- `makeunique=true` (default) repairs colliding non-key names in joins that add columns, using suffixes such as `_1` and `_2` on right-hand names. Use `false` to error on a collision. It has no effect in `semi_join()` or `anti_join()`, which add no columns.
+
+Joins that add columns return the left columns followed by the right non-key columns. A key matched under different names appears under its left name. Each matching pair produces a row, so repeated keys on both sides can multiply the row count. Check that lookup keys are unique if you expect only one match per row. Filtering joins return only rows and columns from `x`, with no multiplication from repeated keys in `y`.
+
+Joins and binds return a `DataFrame` for ungrouped `x`. For grouped `x`, the result is regrouped on its original keys with the same drop policy, using the actual result rows. Grouping on later inputs does not determine the result's groups. See [`group_by()`](groups.qmd#group-by).
+
+### `join_by()` {#join-by}
+
+Use `join_by()` to list equality keys inside a join. A bare name matches the same column name in both tables; `site == station` matches `site` in `x` to `station` in `y`. Inequality and rolling conditions are not supported. See the [`inner_join()` example](#inner-join) for a key that combines both forms.
+
+## `left_join()` {#left-join}
+
+**Usage:** `@dplyr x |> left_join(y; by=key, na_matches=:na, makeunique=true)`
+
+Keep every row of `x` in left input order and add columns from matching rows of `y`. If a left row has no match, its added columns are `missing`. Right-only rows are dropped. Use a left join to enrich a table without dropping observations that lack a lookup entry. See [join keys and options](#join-keys) for arguments and grouping.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["B", "A", "C"], flow=[21, 14, 8])
+stations = DataFrame(station=["A", "B"], basin=["Upper", "Lower"])
+
+@dplyr readings |> left_join(stations; by=site => station)
+```
+
+## `right_join()` {#right-join}
+
+**Usage:** `@dplyr x |> right_join(y; by=key, na_matches=:na, makeunique=true)`
+
+Keep every row of `y` in right input order and add matching data from `x`. Left-only rows are dropped; non-key columns from `x` are `missing` for right-only rows. The schema still starts with the left columns, and grouping still comes from `x`, not `y`. See [join keys and options](#join-keys).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+visits = DataFrame(site=["A", "B"], inspector=["Lee", "Rao"])
+schedule = DataFrame(site=["C", "A"], round=[1, 2])
+
+@dplyr visits |> right_join(schedule; by=site)
+```
+
+## `inner_join()` {#inner-join}
+
+**Usage:** `@dplyr x |> inner_join(y; by=key, na_matches=:na, makeunique=true)`
+
+Return one row per matching pair, in left input order, with columns from both tables. Rows without a match on either side are dropped. Use a composite key when a single column is not enough to identify a match. If you only need to keep matching rows from `x`, use [`semi_join()`](#semi-join). See [join keys and options](#join-keys) for arguments and grouping.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["A", "A", "B"], year=[2024, 2025, 2025], flow=[14, 18, 21])
+targets = DataFrame(station=["A", "B"], year=[2025, 2025], limit=[16, 25])
+
+@dplyr readings |> inner_join(targets; by=join_by(site == station, year))
+```
+
+## `full_join()` {#full-join}
+
+**Usage:** `@dplyr x |> full_join(y; by=key, na_matches=:na, makeunique=true)`
+
+Return all matching pairs and all unmatched rows from both inputs. Rows from `x` appear in left input order, followed by right-only rows in right input order. An unmatched row keeps its key and gets `missing` in the non-key columns from the absent side. With `na_matches=:never`, missing keys from the two sides remain separate unmatched rows. See [join keys and options](#join-keys) for arguments and grouping.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+april = DataFrame(site=["B", "A"], april_flow=[21, 14])
+may = DataFrame(site=["A", "C"], may_flow=[18, 8])
+
+@dplyr april |> full_join(may; by=site)
+```
+
+## `semi_join()` {#semi-join}
+
+**Usage:** `@dplyr x |> semi_join(y; by=key, na_matches=:na)`
+
+Keep a row of `x` if at least one row of `y` matches its keys. The result has the same columns as `x` and keeps the order of the retained rows. Duplicate keys in `y` do not multiply rows, and duplicate rows in `x` are not deduplicated. See [join keys and options](#join-keys) for arguments and grouping.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["B", "A", "A"], flow=[21, 14, 18])
+approved = DataFrame(site=["A", "A"], permit=[101, 102])
+
+@dplyr readings |> semi_join(approved; by=site)
+```
+
+## `anti_join()` {#anti-join}
+
+**Usage:** `@dplyr x |> anti_join(y; by=key, na_matches=:na)`
+
+Keep a row of `x` if no row of `y` matches its keys. The result has the same columns as `x` and keeps the order of the retained rows. Use it to find unmatched records or exclude rows by key without first pulling a vector of keys. See [join keys and options](#join-keys) for arguments and grouping.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["B", "A", missing], flow=[21, 14, 8])
+registered = DataFrame(site=["A", missing])
+
+# Treat a missing site as unidentified, even if the registry also has one.
+@dplyr readings |> anti_join(registered; by=site, na_matches=:never)
+```
+
+## `bind_rows()` {#bind-rows}
+
+**Usage:** `@dplyr x |> bind_rows(tables...; id=nothing)`
+
+- `tables...`: zero or more additional tables to append to `x`. Splat a collection of tables with `bind_rows(parts...)`.
+- `id`: optional name (string or symbol) for a new final column containing the 1-based input number, with `x` counted first. For custom labels, pass a name–vector pair such as `"batch" => ["April", "May"]` with one label per input, including `x`. The name must not exist in any input.
+
+The output has the sum of the input row counts, in input order. It aligns columns **by name**, keeps the union of names in first-seen order, and fills absent columns with `missing`. Column types are promoted across inputs. Binding does not match keys or remove duplicates. Grouping comes from `x`; see [join keys and options](#join-keys).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+april = DataFrame(site=["A", "B"], flow=[14, 21])
+may = DataFrame(flow=[18], site=["A"], checked=[true])
+
+@dplyr april |> bind_rows(may; id="batch")
+```
+
+## `bind_cols()` {#bind-cols}
+
+**Usage:** `@dplyr x |> bind_cols(tables...)`
+
+- `tables...`: zero or more additional tables. All inputs with columns must have the same row count; a zero-column table contributes nothing. Splat a collection with `bind_cols(parts...)`.
+
+The output has the common row count, with columns from each table in input order. Duplicate names receive suffixes such as `_1` and `_2`. Grouping comes from `x`; see [join keys and options](#join-keys).
+
+Rows are paired by **position**, not by key. Use this only when the tables are already aligned. Equal lengths do not guarantee that the rows refer to the same observations; use a [keyed join](#left-join) when they might be ordered differently.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["A", "B"], flow=[14, 21])
+# These quality flags were generated in the same row order as readings.
+quality = DataFrame(flow=["estimated", "measured"])
+
+@dplyr readings |> bind_cols(quality)
+```

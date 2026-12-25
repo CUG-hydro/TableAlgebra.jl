@@ -1,0 +1,162 @@
+---
+title: "Function reference"
+body-classes: reference-index
+bread-crumbs: false
+toc: true
+---
+
+Find TableAlgebra.jl verbs and helpers by task. Write table verbs inside [`@dplyr`](pipeline.qmd#dplyr); bare names refer to columns, and [`!!`](pipeline.qmd#external) reads values from the caller.
+
+**Exports:** `@dplyr`, `group_key`, `replace_missing`, `which_max`, `which_min`, `date_format`, `Q2R`, and `R2Q`. The functions in this list can also be called outside the macro. Other TableAlgebra names below are query syntax, not standalone exports. Julia and DataFrames names retain their own APIs outside the macro.
+
+## Write a query
+
+| Interface | Use it to |
+|---|---|
+| [`@dplyr`](pipeline.qmd#dplyr) | Run a single verb, a pipeline, or a block of verbs. |
+| [`!!value`](pipeline.qmd#external) | Read a caller value or supply a selector stored in a variable. |
+| [Column expressions](pipeline.qmd#expressions) | Work with whole columns or apply a Julia function elementwise with `f.(x)`. |
+
+## Work with rows
+
+| Verb or helper | Use it to |
+|---|---|
+| [`filter()`](rows.qmd#filter) | Keep rows where all supplied conditions are true. |
+| [`arrange()`](rows.qmd#arrange) | Sort rows by one or more columns. |
+| [`desc()`](rows.qmd#desc) | Sort a column in descending order within `arrange()`. |
+| [`distinct()`](rows.qmd#distinct) | Keep the first row for each distinct combination of values. |
+| [`head()`](rows.qmd#head) | Preview the first few rows; the default is six. |
+| [`slice()`](rows.qmd#slice) | Keep or exclude rows by their 1-based positions. |
+| [`slice_head()`](rows.qmd#slice-head) | Take the first rows by count or proportion. |
+| [`slice_tail()`](rows.qmd#slice-tail) | Take the last rows by count or proportion. |
+| [`slice_min()`](rows.qmd#slice-min) | Take rows with the smallest ordering values. |
+| [`slice_max()`](rows.qmd#slice-max) | Take rows with the largest ordering values. |
+| [`slice_sample()`](rows.qmd#slice-sample) | Sample rows at random, with or without replacement. |
+
+## Work with columns
+
+| Verb | Use it to |
+|---|---|
+| [`select()`](columns.qmd#select) | Choose and reorder columns, optionally naming them as you select. |
+| [`pull()`](columns.qmd#pull) | Extract a single column as a vector. |
+| [`relocate()`](columns.qmd#relocate) | Move columns to the front or next to a specified anchor. |
+| [`rename()`](columns.qmd#rename) | Change column names with `new = old`, without reordering columns. |
+| [`rename_with()`](columns.qmd#rename-with) | Apply a function to selected column names. |
+| [`mutate()`](mutate.qmd#mutate) | Add columns or replace existing ones. |
+| [`transmute()`](mutate.qmd#transmute) | Return computed columns and any grouping keys. |
+| [`across()`](mutate.qmd#across) | Apply a function to each selected column in a transformation or summary. |
+
+## Choose columns with selectors
+
+| Selector | Use it to |
+|---|---|
+| [Names and positions](selectors.qmd#column-names) | Select columns by bare name, symbol, string, or 1-based position. |
+| [`x:y`](selectors.qmd#between), [`Between()`](selectors.qmd#between) | Choose a contiguous range, including both endpoints. |
+| [`c()`](selectors.qmd#c), [`Cols()`](selectors.qmd#cols), [tuples and vectors](selectors.qmd#c) | Combine selectors in the specified order. |
+| [`everything()`](selectors.qmd#everything), [`:`](selectors.qmd#everything) | Select all columns. |
+| [`starts_with()`](selectors.qmd#starts-with), [`startswith()`](selectors.qmd#startswith) | Match column names by prefix. |
+| [`ends_with()`](selectors.qmd#ends-with), [`endswith()`](selectors.qmd#endswith) | Match column names by suffix. |
+| [`contains()`](selectors.qmd#contains) | Match column names that contain a substring. |
+| [`matches()`](selectors.qmd#matches), [regex literals](selectors.qmd#matches) | Match column names against a regular expression. |
+| [`where()`](selectors.qmd#where) | Keep columns for which a predicate returns `true`. |
+| [`is_numeric`](selectors.qmd#is-numeric) | Select real-valued columns other than Boolean columns with `where()`. |
+| [`is_number`](selectors.qmd#is-number) | Select columns whose value type is a subtype of `Number` with `where()`. |
+| [`is_integer`](selectors.qmd#is-integer) | Select columns whose value type is a subtype of `Integer` with `where()`. |
+| [`is_float`](selectors.qmd#is-float) | Select floating-point columns with `where()`. |
+| [`is_string`](selectors.qmd#is-string) | Select string columns with `where()`. |
+| [`-` and `!`](selectors.qmd#exclude), [`Not()`](selectors.qmd#not) | Exclude columns from a selection. |
+| [`!!selector`](selectors.qmd#inject) | Select columns using a selector from the caller. |
+
+## Group and count rows
+
+| Verb or helper | Use it to |
+|---|---|
+| [`group_by()`](groups.qmd#group-by) | Establish grouping keys for subsequent verbs. |
+| [`ungroup()`](groups.qmd#ungroup) | Remove grouping. |
+| [`by=`](groups.qmd#by) | Group for just one operation, without carrying the grouping forward. |
+| [`count()`](groups.qmd#count) | Count rows or sum weights by specified keys. |
+| [`tally()`](groups.qmd#tally) | Count rows or sum weights using the current groups. |
+| [`group_key()`](groups.qmd#group-key) | Pre-encode a string column for repeated grouping. |
+
+## Summarise values
+
+| Verb or helper | Use it to |
+|---|---|
+| [`summarise()`](summaries.qmd#summarise), [`summarize()`](summaries.qmd#summarize) | Reduce each group to one row; the two spellings are equivalent. |
+| [`n()`](summaries.qmd#n) | Get the row count of the current group or ungrouped table. |
+| [`n_distinct()`](summaries.qmd#n-distinct) | Count distinct combinations across one or more columns. |
+| [`sum()`](summaries.qmd#sum) | Add the values in a column. |
+| [`mean()`](summaries.qmd#mean) | Compute the arithmetic mean of a column. |
+| [`minimum()`](summaries.qmd#minimum) | Find the smallest value in a column. |
+| [`maximum()`](summaries.qmd#maximum) | Find the largest value in a column. |
+
+Use [`na_rm=true`](summaries.qmd#na-rm) with these four reductions to skip both `missing` and `NaN`. You can also call [other Julia functions](summaries.qmd#julia-functions) in summaries.
+
+## Join and bind tables
+
+| Verb or helper | Use it to |
+|---|---|
+| [`join_by()`](joins.qmd#join-by) | Specify one or more equality keys, including keys with different names. |
+| [`inner_join()`](joins.qmd#inner-join) | Combine only rows with matching keys on both sides. |
+| [`left_join()`](joins.qmd#left-join) | Keep all left rows and attach matching right columns. |
+| [`right_join()`](joins.qmd#right-join) | Keep all right rows and attach matching left columns. |
+| [`full_join()`](joins.qmd#full-join) | Combine matches and keep unmatched rows from either side. |
+| [`semi_join()`](joins.qmd#semi-join) | Keep left rows with a right-side match, without adding columns. |
+| [`anti_join()`](joins.qmd#anti-join) | Keep left rows without a right-side match. |
+| [`bind_rows()`](joins.qmd#bind-rows) | Stack tables, aligning columns by name. |
+| [`bind_cols()`](joins.qmd#bind-cols) | Place tables side by side, aligning rows by position. |
+
+## Reshape tables
+
+| Verb | Use it to |
+|---|---|
+| [`pivot_longer()`](reshape.qmd#pivot-longer) | Turn multiple columns into rows with name and value columns. |
+| [`pivot_wider()`](reshape.qmd#pivot-wider) | Turn values in a name column into new column names. |
+| [`nest()`](reshape.qmd#nest) | Collect selected columns into a column of nested tables. |
+| [`unnest_longer()`](reshape.qmd#unnest-longer) | Expand elements of a nested column into rows. |
+| [`unnest_wider()`](reshape.qmd#unnest-wider) | Expand fields of a nested column into columns. |
+
+## Split and combine text
+
+| Verb | Use it to |
+|---|---|
+| [`separate()`](text.qmd#separate) | Split a text column into multiple columns. |
+| [`separate_rows()`](text.qmd#separate-rows) | Split delimited values into separate rows. |
+| [`unite()`](text.qmd#unite) | Combine several columns into one delimited text column. |
+
+## Handle missing values
+
+| Verb or helper | Use it to |
+|---|---|
+| [`drop_missing()`](missing.qmd#drop-missing) | Drop rows with `missing` in any selected column. |
+| [`fill_missing()`](missing.qmd#fill-missing) | Fill `missing` from the nearest observed value above or below. |
+| [`replace_missing()`](missing.qmd#replace-missing) | Replace `missing` with a scalar or values from another column, leaving `NaN` unchanged. |
+| [`missing_if()`](helpers.qmd#missing-if) | Turn matching values, such as a sentinel code, into `missing`. |
+| [`coalesce()`](helpers.qmd#coalesce) | Take the first non-missing value per row using Julia's `coalesce`. |
+
+## Inspect and clean tables
+
+| Verb | Use it to |
+|---|---|
+| [`glimpse()`](inspect.qmd#glimpse) | Print table dimensions, column types, and a preview of values. |
+| [`summary()`](inspect.qmd#summary) | Get one row of descriptive statistics and value counts per column. |
+| [`clean_names()`](inspect.qmd#clean-names) | Standardise column names as `snake_case` or `camelCase`. |
+
+## Compute values in expressions
+
+| Helper | Use it to |
+|---|---|
+| [`if_else()`](helpers.qmd#if-else) | Choose between values row by row, with an optional fallback for `missing`. |
+| [`case_when()`](helpers.qmd#case-when) | Use the value from the first condition that is true. |
+| [`row_number()`](helpers.qmd#row-number) | Number rows in their current order, restarting within each group. |
+| [`lag()`](helpers.qmd#lag) | Read earlier values in the current row order. |
+| [`lead()`](helpers.qmd#lead) | Read later values in the current row order. |
+| [`ntile()`](helpers.qmd#ntile) | Assign ranked values to nearly equal-sized buckets. |
+| [`as_float()`](helpers.qmd#as-float) | Convert real numbers or numeric text to `Float64`. |
+| [`as_integer()`](helpers.qmd#as-integer) | Convert numeric values or text to integers by rounding down. |
+| [`as_string()`](helpers.qmd#as-string) | Convert values to strings while preserving `missing`. |
+| [`which_max()`](helpers.qmd#which-max) | Find the position of the first maximum, ignoring `missing` and `NaN`. |
+| [`which_min()`](helpers.qmd#which-min) | Find the position of the first minimum, ignoring `missing` and `NaN`. |
+| [`date_format()`](helpers.qmd#date-format) | Format date or time values as strings while preserving `missing`. |
+| [`Q2R()`](helpers.qmd#q2r) | Convert discharge (m³/s) to runoff depth (mm) for a catchment and time interval. |
+| [`R2Q()`](helpers.qmd#r2q) | Convert runoff depth (mm) to mean discharge (m³/s) for a catchment and time interval. |

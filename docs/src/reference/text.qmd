@@ -1,0 +1,75 @@
+---
+title: Text columns
+---
+
+Split delimited values into columns or rows, or combine several columns into one string. These verbs are used inside [`@dplyr`](pipeline.qmd#dplyr) and accept [column selectors](selectors.qmd#column-names).
+
+## `separate()` {#separate}
+
+Split one text column into a fixed set of new columns.
+
+**Usage:** `separate(col, into, sep; extra="merge", remove=true)` or `separate(col, into; sep, extra="merge", remove=true)`.
+
+- `col`: A selector that resolves to exactly one column containing strings or `missing`.
+- `into`: Distinct output names, given as a tuple or vector of names. A single name is also accepted.
+- `sep`: A string, character, or regular expression to split on.
+- `extra`: With `"merge"`, the last output keeps the unsplit remainder, including any further separators. `"drop"` discards extra pieces; `"warn"` discards them and warns if any row has extras.
+- `remove`: Whether to drop the input column. A grouping column is always kept.
+
+The result has the same rows in the same order. The new columns are appended in `into` order and contain strings or `missing`. Empty pieces are kept as `""`, too few pieces are padded on the right with `missing`, and a missing input produces an entirely missing split. Output names cannot collide with any retained column. Grouped input is regrouped by the original keys, which are not changed.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+shipments = DataFrame(id=1:4, route=["Oslo-Bergen-North", "Lyon", missing, "Paris-"])
+
+@dplyr shipments |> separate(route, (origin, destination), '-')
+```
+
+See [`separate_rows()`](#separate-rows) to expand pieces into rows and [`unite()`](#unite) to combine columns.
+
+## `separate_rows()` {#separate-rows}
+
+Expand delimited values into multiple rows, keeping the original columns.
+
+**Usage:** `separate_rows(cols..., sep)` or `separate_rows(cols...; sep)`.
+
+- `cols`: One or more column selectors, together selecting at least one column.
+- `sep`: A string, character, or regular expression to split on.
+
+Each input row produces one row per piece, in split order. Unselected values are repeated; empty strings and empty pieces are retained. Non-string values, including `missing`, count as one piece. When splitting multiple columns, pieces are paired by position: their counts must agree within each input row. There is no recycling or Cartesian product.
+
+The result keeps the same column names and order. Grouped input is regrouped by the same key columns **after** splitting, so splitting a key can change group membership.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+orders = DataFrame(order_id=[101, 102], item=["tea|milk", "bread"], qty=["2|1", "3"])
+
+@dplyr orders |> separate_rows(item:qty; sep='|')
+```
+
+See [`separate()`](#separate) to put pieces in new columns instead.
+
+## `unite()` {#unite}
+
+Join values from several columns into one string per row.
+
+**Usage:** `unite(name, cols; sep="_", remove=true)` or `unite(name, cols, sep; remove=true)`.
+
+- `name`: Name of the new column.
+- `cols`: A selector or a tuple of selectors resolving to at least one column. Values are joined in selection order.
+- `sep`: A string or character placed between values.
+- `remove`: Whether to drop the input columns. Grouping columns are always kept.
+
+The result has the same rows in the same order, with the new column appended. Values are written as text; `missing` values are skipped, but empty strings are not. A row whose selected values are all missing yields `missing`. The output name cannot collide with a retained column. Grouped input keeps its grouping keys unchanged.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+samples = DataFrame(id=1:3, site=["north", "south", missing], replicate=[2, missing, missing])
+
+@dplyr samples |> unite(sample_code, (site, replicate); sep='-', remove=false)
+```
+
+[`separate()`](#separate) cannot in general undo `unite()`: joining does not preserve the positions of missing values or escape separators in the original values. See [`group_by()`](groups.qmd#group-by) for grouping behavior.

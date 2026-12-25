@@ -1,0 +1,174 @@
+---
+title: "Summaries and reductions"
+---
+
+Use `summarise()` to reduce a table to one row per group. Inside [`@dplyr`](pipeline.qmd#dplyr), summaries can use row counts, built-in numeric reductions, or ordinary Julia functions that return one value.
+
+## `summarise()` {#summarise}
+
+```text
+summarise(name = expression, ...; by=nothing)
+summarise(across(selector, f), ...; by=nothing)
+```
+
+- **`name = expression`**: Name an output column and supply a scalar expression. A function `f(x)` receives the whole column (or its rows in the current group), not one value at a time. Expressions can combine results, use more than one input column, or use a constant.
+- **`across(selector, f)`**: Apply the same scalar summary to multiple columns. See [`across()`](mutate.qmd#across) for selectors, naming, and function options.
+- **`by`**: Optional [temporary grouping](groups.qmd#by) for an ungrouped input. Use a column selector such as `site` or `c(site, year)`; leave it unset to use the current groups or summarise the whole table.
+
+Returns an **ungrouped `DataFrame`**, even when the input has multiple grouping columns. The output contains the grouping keys and the requested summary columns. With [`group_by()`](groups.qmd#group-by), results are sorted by key; with `by=`, they follow the groups' order of first appearance. With at least one summary expression, an ungrouped input gives one result row even if it has no rows. An empty input with keys gives zero rows. With no summary expressions, the result contains just the distinct grouping keys, or is an empty `DataFrame` if there are no keys.
+
+Each summary yields one value per group. A returned `DataFrame` is stored in a single cell; to store an array in a single cell, wrap it in `Ref(...)`. Duplicate output names are not allowed. With `group_by()`, summary names must not match grouping columns; with `by=`, a named summary can replace a key, but a fresh name keeps the key visible. Expressions see the input columns, not the outputs of earlier summaries. Use a subsequent [`mutate()`](mutate.qmd#mutate) to compute with the results.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(site=["B", "A", "B", "A"], flow=[12.0, 8.0, 18.0, 10.0])
+@dplyr obs |>
+    group_by(site) |>
+    summarise(records = n(), avg_flow = mean(flow), span = maximum(flow) - minimum(flow))
+```
+
+```{julia}
+@dplyr obs |> summarise(readings = Ref(collect(flow)); by=site)
+```
+
+## `summarize()` {#summarize}
+
+```text
+summarize(name = expression, ...; by=nothing)
+```
+
+An alias of [`summarise()`](#summarise), with the same arguments, output, and grouping rules.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+samples = DataFrame(site=["B", "A", "B"], liters=[2, 4, 3])
+@dplyr summarize(samples, total_liters = sum(liters); by=site)
+```
+
+## `n()` {#n}
+
+```text
+n()
+```
+
+Returns the number of rows in the current group, or in the whole input if ungrouped. It takes no arguments, includes rows with `missing` or `NaN`, and returns zero for an empty ungrouped input. This is a context helper inside `@dplyr` expressions, not a standalone Julia function. It also works in row-preserving contexts such as `mutate()` or as a condition in `filter()`.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+obs = DataFrame(site=["B", "A", "B"], flow=[missing, 10.0, 12.0])
+@dplyr obs |> group_by(site) |> summarise(records = n(), total = sum(flow; na_rm=true))
+```
+
+Use [`count()`](groups.qmd#count) for a standalone frequency table or [`n_distinct()`](#n-distinct) to count unique values rather than rows.
+
+## `n_distinct()` {#n-distinct}
+
+```text
+n_distinct(column, columns...; na_rm=false)
+```
+
+Returns an integer count of unique values in one column or unique row-wise combinations across multiple columns. Use it as the full right-hand side of a named `summarise()` expression. Supply at least one column name, not a computed expression; create a column with `mutate()` first if needed.
+
+By default `missing` and `NaN` participate as distinct values from each other; repeated occurrences of either do not add to the count. Floating-point `-0.0` and `0.0` count as the same value. Set `na_rm=true` to exclude a row when **any** selected column contains `missing` or `NaN`. The count is zero if there are no rows to count.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+visits = DataFrame(site=["A", "A", "A", "A", "A", "B"],
+                   sensor=["p", "p", "q", "q", "q", "p"],
+                   reading=[1.0, 1.0, missing, NaN, 1.0, 2.0])
+@dplyr visits |> group_by(site) |>
+    summarise(sensors = n_distinct(sensor), pairs = n_distinct(sensor, reading),
+              complete = n_distinct(sensor, reading; na_rm=true))
+```
+
+## `sum()` {#sum}
+
+```text
+sum(column; na_rm=false)
+```
+
+Adds a real-valued column within each group. With `na_rm=true`, returns zero when no values remain. With `na_rm=false`, the first `missing` or `NaN` in input order determines the result if either is present. For an `Int64` column (including one that allows `missing`), a valid total is an `Int64`; `OverflowError` is thrown only if the final valid total does not fit.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+samples = DataFrame(storm=[1, 1, 1, 2], rain=[4.0, NaN, 2.0, missing])
+@dplyr samples |> summarise(raw = sum(rain), total = sum(rain; na_rm=true); by=storm)
+```
+
+## `mean()` {#mean}
+
+```text
+mean(column; na_rm=false)
+```
+
+Returns the arithmetic mean of a real-valued column within each group as a floating-point value when not `missing`. With `na_rm=true`, divides by the number of retained values, not by [`n()`](#n), and returns `NaN` when none remain. With `na_rm=false`, `missing` takes precedence over `NaN`.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(site=["A", "A", "A", "B"], flow=[10.0, missing, 16.0, NaN])
+@dplyr obs |> summarise(records = n(), avg = mean(flow; na_rm=true); by=site)
+```
+
+## `minimum()` {#minimum}
+
+```text
+minimum(column; na_rm=false)
+```
+
+Returns the smallest value of a real-valued column within each group, not its row index. With `na_rm=true`, returns `Inf` when no values remain. With `na_rm=false`, `missing` takes precedence over `NaN`. For the index instead, see [`which_min()`](helpers.qmd#which-min).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+obs = DataFrame(site=["A", "A", "A", "B"], flow=[3.0, missing, 2.0, NaN])
+@dplyr obs |> summarise(low_flow = minimum(flow; na_rm=true); by=site)
+```
+
+## `maximum()` {#maximum}
+
+```text
+maximum(column; na_rm=false)
+```
+
+Returns the largest value of a real-valued column within each group, not its row index. With `na_rm=true`, returns `-Inf` when no values remain. With `na_rm=false`, `missing` takes precedence over `NaN`. For the index instead, see [`which_max()`](helpers.qmd#which-max).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+obs = DataFrame(site=["A", "A", "A", "B"], flow=[8.0, NaN, 12.0, missing])
+@dplyr obs |> summarise(peak = maximum(flow; na_rm=true); by=site)
+```
+
+## Missing values with `na_rm=` {#na-rm}
+
+For the built-in numeric reductions [`sum()`](#sum), [`mean()`](#mean), [`minimum()`](#minimum), and [`maximum()`](#maximum), `column` is a bare column name and `na_rm` is a literal `true` or `false`. Use these forms directly in `summarise()` or as part of [`across()`](mutate.qmd#across). `na_rm=true` skips both `missing` and `NaN`, but not infinities. It does not remove rows from the table or change `n()`. Without it, `missing` and `NaN` are not skipped. If there are no values to reduce (empty input or all values skipped), the four built-ins return `0`, `NaN`, `Inf`, and `-Inf`, respectively. A group whose values were all skipped still appears in the output.
+
+The built-in numeric summaries return `Float64` when a result is not `missing`, except that `sum()` preserves `Int64` totals for `Int64` columns. For an exact extremum of large integers or to reduce dates or strings, call the corresponding Julia function in a wrapper.
+
+This keyword is supplied by the macro for these forms; it is not a keyword on Julia's `sum`, `mean`, `minimum`, or `maximum`. For example, to compute with a cleaned sum, use `summarise(total = sum(x; na_rm=true))` and then use `total` in `mutate()`. For [`n_distinct()`](#n-distinct), `na_rm` applies to entire combinations of columns.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(flow=[10.0, missing, NaN, 16.0], rain=[2.0, 1.0, 3.0, 6.0])
+@dplyr obs |> summarise(across(c(flow, rain), mean; names="avg_{col}", na_rm=true))
+```
+
+## Other Julia summary functions {#julia-functions}
+
+There is no fixed list of ordinary Julia functions you can call. For example, use `median(x)`, `quantile(x, p)`, `std(x)`, or `var(x)` from `Statistics`, `first(x)` or `last(x)` for the ends of a group in input row order, or your own function accepting one or more vectors. These use Julia's own defaults and empty-input behavior. They do not automatically gain a `na_rm` keyword: handle invalid values in the call or in a wrapper. Julia's `skipmissing(x)` removes only `missing`, not `NaN`.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(site=["B", "A", "B", "A", "A"], flow=[4.0, 10.0, 8.0, 14.0, missing])
+upper_quartile(x) = quantile(collect(skipmissing(x)), 0.75)
+@dplyr obs |> group_by(site) |>
+    summarise(first_flow = first(flow), q75 = upper_quartile(flow))
+```

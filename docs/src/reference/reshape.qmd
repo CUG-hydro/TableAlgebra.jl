@@ -1,0 +1,115 @@
+---
+title: "Reshape tables"
+---
+
+Use pivots to move data between rows and columns. Use `nest()` to store related rows in table-valued cells, and the unnesting verbs to expand cells into rows or columns. These verbs run inside [`@dplyr`](pipeline.qmd#dplyr). Their [column selectors](selectors.qmd) accept names, ranges such as `day1:day7`, and helpers such as `starts_with("day")` and `everything()`.
+
+## `pivot_longer()` {#pivot-longer}
+
+**Usage:** `@dplyr table |> pivot_longer(selectors...; names_to=:variable, values_to=:value, values_drop_na=false)`
+
+**Keyword selection:** `@dplyr table |> pivot_longer(; cols=selectors, names_to=:variable, values_to=:value, values_drop_na=false)`
+
+- `selectors...` or `cols`: columns to stack. Supply them positionally or with `cols`, not both. If omitted, all columns are stacked.
+- `names_to`, `values_to`: names of the two new columns. Use a bare name, symbol, or string. The names must be distinct and must not conflict with retained columns.
+- `values_drop_na`: if `true`, omit rows whose stacked value is `missing`. This does not drop `NaN` or rows with `missing` only in a retained column.
+
+The output contains the unselected identifier columns, a column of original column names as strings, and a column of stacked values. Before any missing-value removal, it has one row per input row per selected column. Rows are emitted one selected column at a time, in selector order, preserving input row order within each block.
+
+Grouping is retained only on unselected keys, with the original drop policy. If no keys survive, the output is an ungrouped `DataFrame`. A selected key is not restored if a new column reuses its name. See [`group_by()`](groups.qmd#group-by) and [`pivot_wider()`](#pivot-wider).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+wide = DataFrame(site=["B", "A"], morning=[21, missing], evening=[24, 18])
+
+@dplyr wide |>
+    pivot_longer(morning:evening; names_to=shift, values_to=flow, values_drop_na=true)
+```
+
+## `pivot_wider()` {#pivot-wider}
+
+**Usage:** `@dplyr table |> pivot_wider(; names_from=name, values_from=values, id_cols=ids, values_fill=missing)`
+
+- `names_from`: selector resolving to exactly one column. Each distinct value supplies an output column name; missing names are not allowed.
+- `values_from`: selector resolving to one or more columns containing cell values. It must not include `names_from`.
+- `id_cols`: selectors for the columns that identify a row. By default these are all columns other than `names_from` and `values_from`. An explicit selection drops the other columns and may not include either set of source columns. With no identifier columns, all input rows belong to the same output row when the input is nonempty.
+- `values_fill`: value for absent identifier/name combinations. It does not replace `missing` in a cell that exists in the input.
+
+The output has one row per distinct identifier combination, in first-seen order. For one value column, output names are the stringified `names_from` values in first-seen order. For multiple value columns, the names have the form `<key>_<value_column>` and appear in blocks in `values_from` selection order. Generated names must be unique and cannot collide with identifiers.
+
+There must be at most one input row per identifier/name combination. Resolve duplicates before pivoting, for example by grouping on the identifiers and name column and applying [`summarise()`](summaries.qmd#summarise) to the measures. This verb does not aggregate duplicates. Only grouping keys retained in `id_cols` survive, with the original drop policy; if none survive, the result is an ungrouped `DataFrame`. See [`group_by()`](groups.qmd#group-by) and [`pivot_longer()`](#pivot-longer).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+long = DataFrame(site=["B", "A", "B"], shift=["night", "day", "day"],
+                 flow=[missing, 2, 4], samples=[1, 2, 3])
+
+@dplyr long |>
+    pivot_wider(; names_from=shift, values_from=flow:samples, id_cols=site, values_fill=0)
+```
+
+## `nest()` {#nest}
+
+**Usage:** `@dplyr table |> nest(new_column=selectors, ...; _by=keys)`
+
+- `new_column=selectors`: one or more assignments mapping new column names to nonempty selections of input columns. Selections may overlap, but output names must be distinct and cannot collide with retained names.
+- `_by`: optional selector for retained columns. It places outer rows with the same `_by` values next to each other in first-seen key order. It does not change which rows collapse together or add grouping to the result.
+
+Columns not selected into any nested table become outer identifiers. The result has one row per distinct combination of these identifiers, in first-seen order unless `_by` reorders the rows. Each new column holds a `DataFrame` with the selected columns for that combination, in original row order. If all columns are nested, a nonempty ungrouped input becomes one outer row.
+
+Existing groups and their drop policy are retained; their keys must remain outside the nested tables, as must any `_by` columns. Without existing groups, the result is an ungrouped `DataFrame`. See [`group_by()`](groups.qmd#group-by). To expand nested tables, use [`unnest_longer()`](#unnest-longer) to create rows and [`unnest_wider()`](#unnest-wider) to turn the resulting named tuples into columns.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["B", "A", "B"], hour=[7, 7, 9], flow=[21, 14, 24])
+
+nested = @dplyr readings |> nest(data=hour:flow)
+```
+
+The first cell in `data` holds both readings for site B:
+
+```{julia}
+nested.data[1]
+```
+
+## `unnest_longer()` {#unnest-longer}
+
+**Usage:** `@dplyr table |> unnest_longer(selectors...; keep_empty=false, indices_include=nothing)`
+
+- `selectors...`: one or more selectors for columns to expand. Vectors and tuples supply their elements; `DataFrame` cells supply one named tuple per row. A scalar supplies one element, and a `missing` cell supplies none.
+- `keep_empty`: if `true`, keep one row with `missing` in the selected columns when every selected cell in that row is empty. By default such rows are dropped. A list containing `missing` still has one element.
+- `indices_include`: `true` appends a `<column>_id` column for every expanded column. Each records the 1-based output position within the original row, not the source element index after recycling. `false` and `nothing` omit these columns. Index names cannot collide with input names.
+
+The selected columns are replaced in place in the output schema; other columns are repeated across the new rows. When expanding several columns, each input row expands to the **longest** selected sequence in that row, not a Cartesian product. Shorter nonempty sequences repeat cyclically and empty sequences supply `missing`. Check lengths first if each element is meant to have exactly one counterpart in another column.
+
+Rows are emitted in input row order, then in sequence order within each row. The result is a `DataFrame` for ungrouped input or is regrouped on the original keys with the original drop policy. An expanded key is regrouped using its expanded values. See [`group_by()`](groups.qmd#group-by) and [`unnest_wider()`](#unnest-wider).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+logs = DataFrame(site=["A", "B"], flow=[[14, 18], Int[]])
+
+@dplyr logs |> unnest_longer(flow; keep_empty=true, indices_include=true)
+```
+
+## `unnest_wider()` {#unnest-wider}
+
+**Usage:** `@dplyr table |> unnest_wider(selectors...; names_sep="_")`
+
+- `selectors...`: one or more selectors for columns to expand. Named tuples, dictionaries, and pairs supply named fields; arrays and tuples supply numbered positions. A `DataFrame` cell supplies one field per column, containing the whole column vector, not one field per row.
+- `names_sep`: a string between the selected column name and the field name or position. For example, `info` yields `info_status` for field `status` or `info_1` for position 1. `nothing` uses bare field names for named fields and concatenates the source name and position for positional fields. An empty string keeps the source name as a prefix for both kinds of fields.
+
+The output keeps one row per input row. It drops the selected columns and appends their expanded fields in selector order, with each column's fields ordered by first encounter. Absent fields and positions are filled with `missing`. Scalar-only columns cannot be widened. In a column that contains positional cells, scalars can supply singleton positions; in a dictionary column, scalar placeholders supply no fields. Generated names must not collide with retained or other generated names. A nonempty table cannot be widened to zero columns.
+
+Only unselected grouping keys survive, with the original drop policy. If none survive, the result is an ungrouped `DataFrame`. Use [`unnest_longer()`](#unnest-longer) instead if the cells represent repeated observations rather than fields of one observation. See also [`group_by()`](groups.qmd#group-by).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+stations = DataFrame(site=["A", "B"], info=[(basin="Upper", active=true), (basin="Lower",)])
+
+@dplyr stations |> unnest_wider(info)
+```

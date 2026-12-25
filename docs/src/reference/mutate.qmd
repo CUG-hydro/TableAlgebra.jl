@@ -1,0 +1,182 @@
+---
+title: "Create and transform columns"
+---
+
+Use `mutate()` to add or replace columns, `transmute()` to return just the computed columns and grouping keys, and `across()` to apply the same function to several columns. These forms run inside [`@dplyr`](pipeline.qmd#dplyr). Unlike [`summarise()`](summaries.qmd#summarise), mutation keeps one row per input row.
+
+Run the examples in order in one Julia session. Several use these observations:
+
+```{julia}
+using DataFrames, Dates, Statistics, TableAlgebra
+
+measurements = DataFrame(
+    site = ["B", "A", "B"],
+    day = [3, 2, 1],
+    flow_cms = [12.0, 9.0, 16.0],
+    rain_mm = [0.0, 3.0, 6.0],
+)
+```
+
+## `mutate()` {#mutate}
+
+Create new columns or replace existing ones without modifying the input table.
+
+**Usage:** `@dplyr table |> mutate(name = expression, ...; by=nothing)`
+
+- `table`: a `DataFrame` or grouped table.
+- `name = expression`: an output column name and the expression that computes it. [`across()`](#across) can also appear as an argument alongside named expressions.
+- `by`: optional [column selectors](selectors.qmd) for [temporary grouping](groups.qmd#by), such as `by=site` or `by=c(site, year)`. The input must be ungrouped when specifying grouping columns with `by`.
+
+**Returns:** A table with the same rows in the same order. Replaced columns keep their positions; new columns are appended in the order they are created. A [grouped input](groups.qmd#group-by) returns a grouped table. Temporary grouping with `by` returns an ungrouped `DataFrame`.
+
+- [Column expressions](pipeline.qmd#expressions) run left to right and can read columns added or replaced earlier in the same call. Bare names refer to columns; `!!value` reads a value from the caller's Julia scope.
+- A Julia function `f(x)` normally receives the whole column, or the current group's slice. Use `f.(x)` to call it once per element. Arithmetic such as `x + y` is already elementwise inside `@dplyr`.
+- A scalar result is repeated for all rows in the table or current group. A vector must have exactly that many elements; a one-element vector is not recycled. For one result row per group, use [`summarise()`](summaries.qmd#summarise).
+- If you replace a grouping key, all expressions in that call still use the original group membership. A subsequent verb sees the groups formed from the new key values.
+
+### Reuse a calculated column
+
+Compare each flow reading with a target. `abs` and `abs2` work elementwise without dots; `mean` reduces the whole column. The root-mean-square gap is a single number repeated on every row.
+
+```{julia}
+target_cms = 10.0
+gaps = @dplyr measurements |>
+    mutate(gap_cms = flow_cms - !!target_cms,
+           abs_gap_cms = abs(gap_cms),
+           rms_gap_cms = round(sqrt(mean(abs2(gap_cms))); digits=2))
+
+gaps[:, [:flow_cms, :gap_cms, :abs_gap_cms, :rms_gap_cms]]
+```
+
+### Clean station IDs and build month keys
+
+Trim spaces and normalize case before building a station-month key. The final expression uses `station` as just replaced, not as it appeared in the input. `Date.(...)` extracts the date from each timestamp; [`date_format()`](helpers.qmd#date-format) formats the resulting column directly.
+
+```{julia}
+samples = DataFrame(station=[" b-01 ", "a-02", "B-01"],
+                    sampled_at=[DateTime(2024, 3, 2, 8), DateTime(2024, 2, 29, 9),
+                                DateTime(2024, 3, 1, 11)])
+indexed = @dplyr samples |>
+    mutate(station = uppercase.(strip.(station)),
+           sampled_on = Date.(sampled_at),
+           station_month = string.(station, "/", date_format(sampled_on, "yyyy-mm")))
+
+indexed[:, [:station, :sampled_on, :station_month]]
+```
+
+### Use a backup reading and flag the result
+
+The backup readings have already been checked. Use [`missing_if()`](helpers.qmd#missing-if) to mark the primary sensor's `-999.0` code and `NaN` as missing before choosing a reading: [`coalesce()`](helpers.qmd#coalesce) skips `missing`, not `NaN`. Use [`case_when()`](helpers.qmd#case-when) to record which source was used and [`if_else()`](helpers.qmd#if-else) to assign a status even when neither sensor supplied a reading.
+
+```{julia}
+sensors = DataFrame(primary_cms=[12.0, -999.0, NaN, missing],
+                    backup_cms=[11.5, 9.0, 15.0, missing])
+reviewed = @dplyr sensors |>
+    mutate(primary_ok = missing_if(missing_if(primary_cms, -999.0), NaN),
+           flow_cms = coalesce(primary_ok, backup_cms),
+           source = case_when(!ismissing(primary_ok) => "primary",
+                              !ismissing(backup_cms) => "backup",
+                              true => "none"),
+           status = if_else(flow_cms >= 15, "high", "normal", "unknown"))
+
+reviewed[:, [:primary_cms, :backup_cms, :flow_cms, :source, :status]]
+```
+
+### Sort before computing per-site windows
+
+Put observations in chronological order with [`arrange()`](rows.qmd#arrange). With `by=site`, [`row_number()`](helpers.qmd#row-number), [`lag()`](helpers.qmd#lag), [`lead()`](helpers.qmd#lead), and Julia's `cumsum()` work within each site even when sites are interleaved. `lag` and `lead` use the current order and leave a `missing` at the corresponding end of each group by default.
+
+```{julia}
+history = @dplyr measurements |>
+    arrange(day) |>
+    mutate(reading_no = row_number(),
+           flow_change_cms = flow_cms - lag(flow_cms),
+           days_to_next = lead(day) - day,
+           rain_to_date_mm = cumsum(rain_mm); by=site)
+
+history[:, [:site, :reading_no, :flow_change_cms, :days_to_next, :rain_to_date_mm]]
+```
+
+### Replace a grouping key
+
+The mean still uses the original sites within this call, even though the output has just one group (`"all"`).
+
+```{julia}
+pooled = @dplyr measurements |> group_by(site) |> mutate(site = "all", site_mean = mean(flow_cms))
+display((groups = length(pooled),))
+parent(pooled)[:, [:site, :flow_cms, :site_mean]]
+```
+
+## `transmute()` {#transmute}
+
+Compute columns as in `mutate()`, but drop input columns that are neither grouping keys nor explicit outputs.
+
+**Usage:** `@dplyr table |> transmute(name = expression, ...; by=nothing)`
+
+- `table`: a `DataFrame` or grouped table.
+- `name = expression` and [`across()`](#across): computed outputs, evaluated left to right under the same rules as [`mutate()`](#mutate). Expressions can still read input columns that are not returned.
+- `by`: optional grouping selectors for this operation on an ungrouped table, as in `mutate()`.
+
+**Returns:** A table with the same rows in the same order. Untouched grouping keys come first, followed by computed outputs in the order they first appear. A key assigned explicitly appears among the computed outputs at its specified position. Temporary `by` keys are also retained as columns, but the result is ungrouped; with a persistently grouped input, the result stays grouped. If there are no computed outputs and no grouping keys, the input must have zero rows.
+
+```{julia}
+report = @dplyr measurements |> group_by(site) |>
+    transmute(flow_lps = 1000 * flow_cms, above_typical = flow_lps > mean(flow_lps))
+display((keys = groupcols(report),))
+parent(report)
+```
+
+## `across()` {#across}
+
+Apply one function to each selected column, with optional output names.
+
+**Usage:** `across(selector, f; names=template, na_rm=flag)` inside [`mutate()`](#mutate), [`transmute()`](#transmute), or [`summarise()`](summaries.qmd#summarise).
+
+- `selector`: one [column selector](selectors.qmd), for example `flow_cms`, `c(flow_cms, rain_mm)`, `everything()`, or `where(is_numeric)`. A name or list of literal names cannot include a grouping key. Broader selectors such as `everything()` and `where()` automatically omit keys. Unlike `select()`, `across()` does not parse `-x`, `!x`, or `Not(x)` as exclusions.
+- `f`: one Julia callable, applied to each selected column, or to its slice within each group. Use a closure to supply arguments (for example, `v -> round.(v; digits=1)`). To apply more than one function, write multiple `across()` calls, typically with distinct output names. In `summarise()`, `n` and [`n()`](summaries.qmd#n) are equivalent special forms: each selected column produces the group row count (or the input row count if ungrouped), including rows with `missing` or `NaN`. In `mutate()` and `transmute()`, add a row count with a named expression such as `rows = n()`, not with `across()`.
+- `names`: an optional literal string template. The default is the original column name. `{col}` or `{.col}` inserts the source name, and `{fn}` or `{.fn}` inserts the function name (e.g., `mean` for `mean(na_rm=true)`). Use an explicit label in templates for anonymous functions, which have no name to insert. Output names must be unique within the call and cannot coincide with a grouping key.
+- `na_rm`: optional literal `true` or `false` for TableAlgebra's real-valued reductions `mean`, `sum`, `minimum`, and `maximum`. `across(selector, mean; na_rm=true)` and `across(selector, mean(na_rm=true))` are equivalent; supply the option in only one place. `true` skips `missing` and `NaN`, not infinities. For custom functions, handle missing values in the function or closure.
+
+In `summarise()`, a bare reduction such as `across(x, sum)` uses [TableAlgebra's reduction](summaries.qmd#na-rm) with `na_rm=false`. In `mutate()` and `transmute()`, the same bare form calls Julia's `sum`; supplying `na_rm` explicitly, even `na_rm=false`, selects TableAlgebra's reduction instead. `na_rm` is not a keyword on Julia's built-in reductions.
+
+**Returns:** `across()` supplies one output column per match to the enclosing verb, in selection order. In `mutate()` and `transmute()`, the function must return a scalar to repeat or a vector of the appropriate row count. In `summarise()`, it must return one value per group (or one for the ungrouped input); a returned `DataFrame` is stored in one cell, while an array needs `Ref`. The summary result is ungrouped. A selection matching nothing contributes no output columns.
+
+In a mutation, a selector sees the schema after preceding assignments. All transformations within one `across()` read from the same pre-call columns, even when an output replaces a selected column. The next assignment or `across()` sees their results. `where()` evaluates its predicate on the full column, not separately for each group.
+
+```{julia}
+center(v) = v .- mean(v)
+deviations = @dplyr measurements |> group_by(site) |>
+    mutate(across(where(is_float), center; names="{col}_{fn}"))
+parent(deviations)
+```
+
+Both readings from site B count toward `n()`, even though only one contributes to each mean. Use `n` in place of `n()` for the same result, or `rows = n()` if you only need one count column.
+
+```{julia}
+incomplete = DataFrame(site = ["B", "A", "B"], flow_cms = [NaN, 9.0, 16.0],
+                       rain_mm = [missing, 3.0, 6.0])
+@dplyr incomplete |> group_by(site) |>
+    summarise(across(c(flow_cms, rain_mm), n(); names="rows_{col}"),
+              across(c(flow_cms, rain_mm), mean; names="mean_{col}", na_rm=true))
+```
+
+In this mutation, Julia's `sum` returns `missing`. TableAlgebra's `sum` with `na_rm=false` returns the first `missing` or `NaN` in input order; with `na_rm=true`, it skips both. All three totals are repeated without removing any rows.
+
+```{julia}
+readings = DataFrame(flow_cms=[NaN, missing, 6.0])
+@dplyr readings |>
+    mutate(across(flow_cms, sum; names="julia_total"),
+           across(flow_cms, sum; names="raw_total", na_rm=false),
+           across(flow_cms, sum(na_rm=true); names="clean_total"))
+```
+
+Use two `across()` calls to round temperatures for display and flag low readings from the original values. The `_display` columns do not match `ends_with("_c")`, so the second call does not classify the rounded values: `9.96` still counts as below 10 °C even though it displays as `10.0`.
+
+```{julia}
+thermometers = DataFrame(air_c=[12.34, 13.98], water_c=[9.96, 10.24])
+checked = @dplyr thermometers |>
+    mutate(across(ends_with("_c"), v -> round.(v; digits=1); names="{col}_display"),
+           across(ends_with("_c"), v -> v .< 10; names="{col}_below_10"))
+
+checked[:, [:air_c_display, :water_c, :water_c_display, :water_c_below_10]]
+```

@@ -1,0 +1,159 @@
+---
+title: "Getting started: table pipelines"
+---
+
+TableAlgebra.jl (TA) brings R dplyr-style operations to Julia's `DataFrame`. With `@dplyr`, you can filter rows, transform columns, group records, and summarize them in one pipeline. You can use DataFrames.jl on both the input and the result without converting formats or installing R or Rust.
+
+This tutorial uses streamflow observations to answer one question: **How many times did each station record flow above a threshold, and what were the mean and peak flows on those days?** All examples use the same table. Run them from top to bottom in one Julia session.
+
+## Installation
+
+Use Julia 1.10 or later. In a new directory, start `julia --project=.` and run the following commands at the Julia prompt. Install the DataFrames revision that TA requires before installing TA. This keeps other projects' dependencies unchanged.
+
+```julia
+using Pkg
+Pkg.add(url="https://github.com/CUG-hydro/DataFrames.jl",
+        rev="01c5dc42642ccd1596f03a8ae02c65d3c59f4b63")
+Pkg.add(url="https://github.com/kongdd/TableAlgebra.jl.git")
+```
+
+If you have already cloned TA, start `julia --project=.` from the repository root and run `using Pkg; Pkg.instantiate()` to install the dependencies instead of adding TA from GitHub.
+
+## From a table to a pipeline
+
+Start with eight observations. `site` identifies the station, `day` is the observation day, and `flow` and `rain` are streamflow (m³/s) and rainfall (mm). Station C has a `missing` flow and a `NaN`, which we will handle separately later.
+
+```{julia}
+using DataFrames, Statistics, TableAlgebra
+
+obs = DataFrame(
+    site = ["B", "A", "B", "A", "B", "C", "C", "C"],
+    day  = [1, 1, 2, 2, 3, 1, 2, 3],
+    flow = [22.0, 20.0, 12.0, 30.0, 22.0, missing, NaN, 15.0],
+    rain = [0.0, 2.0, 4.0, 6.0, 1.0, 3.0, 0.0, 1.0],
+)
+```
+
+Read `|>` from left to right: it passes the previous result to the next operation. `@dplyr` reads the entire pipeline. Start by listing days with at least 2 mm of rain, wettest first:
+
+```{julia}
+wet_days = @dplyr obs |>
+    filter(rain >= 2) |>
+    arrange(desc(rain)) |>
+    select(site, day, rain_mm = rain)
+```
+
+`filter` keeps four rows, `arrange` puts the wettest observation first (station A, day 2, 6 mm), and `select` keeps three columns, renaming `rain` to `rain_mm`.
+
+Now answer the streamflow question. In the next pipeline, `flow` names a column, while `!!threshold` refers to the Julia variable `threshold`. Without `!!`, `flow > threshold` would look for a column named `threshold`.
+
+```{julia}
+threshold = 15.0
+report = @dplyr obs |>
+    filter(flow > !!threshold) |>
+    group_by(site) |>
+    summarise(records = n(), avg_flow = mean(flow), peak_flow = maximum(flow)) |>
+    arrange(desc(avg_flow), site)
+```
+
+`filter` keeps four records with flow strictly above 15. None are from station C. `group_by` sets the grouping key without combining rows; `summarise` collapses each group to one row. Finally, `arrange` sorts by decreasing mean flow, breaking ties by station name:
+
+| site | records | avg_flow | peak_flow |
+|:-----|--------:|---------:|----------:|
+| A    |       2 |       25 |        30 |
+| B    |       2 |       22 |        22 |
+
+## Transform, select, and count
+
+Save the filtered records as `high`. [`mutate`](reference/mutate.qmd#mutate) adds or changes columns while keeping every input row. Here, it converts flow to L/s and calculates the excess above the threshold. Within one `mutate`, the expression for `excess_ls` can use the newly created `flow_ls`.
+
+```{julia}
+high = @dplyr obs |> filter(flow > !!threshold)
+
+readings = @dplyr high |>
+    mutate(flow_ls = 1000 * flow, excess_ls = flow_ls - 1000 * !!threshold) |>
+    select(site, day, flow_ls, excess_ls) |>
+    arrange(desc(flow_ls), site, day)
+```
+
+`readings` still has all four rows from `high`, but `select` narrows the output to four columns. The first row after sorting is day 2 at station A: flow was 30,000 L/s, or 15,000 L/s above the threshold. Neither `high` nor `obs` gains any columns. To select a range of columns, use `flow:rain`, including both endpoints. To match by name, use a selector such as `starts_with("flow")`.
+
+To count records by station, you do not need separate `group_by` and `summarise` steps. On the ungrouped table `high`, `count(site)` gives one row per station and names the count column `n` by default. Use `pull` when you need a Julia vector instead of a table.
+
+```{julia}
+site_counts = @dplyr high |> count(site) |> arrange(site)
+site_list = @dplyr site_counts |> pull(site)
+```
+
+`site_counts` shows two observations for each of stations A and B, and `site_list` is the vector `["A", "B"]`. If you only need the unique station names, use `distinct(site)`, which returns them in order of first appearance.
+
+To check sampling coverage instead, count all rows in `obs`. Use `name` to label the count and `sort=true` to put the largest counts first:
+
+```{julia}
+coverage = @dplyr obs |> count(site; name="observations", sort=true)
+```
+
+Stations B and C each have three observations, ahead of A with two. Station C's count includes the rows with `missing` and `NaN` flow values.
+
+## How grouping changes a pipeline
+
+### Group across several steps: `group_by` and `ungroup`
+
+Without grouping, `mean(flow)` works on the entire column. When grouped by station, it uses only the current station's observations. Here, `mutate` attaches the station mean to each high-flow observation, then computes the signed and absolute deviations from that mean. The dot in `abs.(anomaly)` applies `abs` element by element: `f(x)` receives a whole column (within the current group when grouped), whereas `f.(x)` passes individual values to `f`.
+
+```{julia}
+centered = @dplyr high |>
+    group_by(site) |>
+    mutate(site_mean = mean(flow), anomaly = flow - site_mean, abs_anomaly = abs.(anomaly)) |>
+    ungroup()
+```
+
+`centered` keeps all four observations in their original order (B, A, A, B), with deviations of 0, −5, 5, and 0. Compare this with `report`: `summarise` gives two rows, one per station, while grouped `mutate` repeats each station's mean on its observation rows. `group_by` remains in effect for subsequent `mutate` and `filter` steps. After `ungroup()`, a mean would use the entire table again. `summarise` already returns an ungrouped result.
+
+### Group for just one step: `by=`
+
+`mutate`, `transmute`, `filter`, and `summarise` support one-step grouping with `by=`. For multiple keys, write `by=c(site, day)`. Do not use `by=` on a table that is already grouped.
+
+```{julia}
+by_site = @dplyr high |>
+    summarise(avg_flow = mean(flow); by=site)
+```
+
+B appears before A because `by=` summarizes groups in the order they first occur in the input. In contrast, `group_by(site)` followed by `summarise` sorts by the grouping key by default. When output order matters, finish with an explicit `arrange(...)`. By default, `arrange` sorts the whole table, even if it is grouped.
+
+## Missing values and common pitfalls
+
+`missing` represents a missing observation; `NaN` is a special floating-point value. `filter` keeps only rows whose condition is `true`. In plain Julia, `missing > 15` returns `missing`, and `NaN > 15` returns `false`; neither keeps a row in the threshold filter. Observations equal to 15 are also excluded. To test for missing values, use `ismissing.(flow)`, not `flow == missing`.
+
+Now look at the original records for station C. By default, `mean` does not skip missing values. Within the TA macro, `mean`, `sum`, `minimum`, and `maximum` accept `na_rm=true` to ignore both `missing` and `NaN`. This does not remove input rows: `n()` still counts all three records.
+
+```{julia}
+station_c = @dplyr obs |> filter(site == "C")
+check_c = @dplyr station_c |>
+    summarise(records = n(), raw_mean = mean(flow), valid_mean = mean(flow; na_rm=true))
+```
+
+`raw_mean` is `missing`, and `valid_mean` is 15.0. To remove rows containing `missing` in `flow`, use `drop_missing(flow)`. It does not remove `NaN`, so the two remaining values are `NaN` and 15.0. Similarly, `replace_missing(flow, 0.0)` replaces only `missing`. Use it only when zero is a meaningful substitute for the missing observations.
+
+```{julia}
+c_without_missing = @dplyr station_c |> drop_missing(flow) |> pull(flow)
+```
+
+A common mistake is to use `summarise` like `mutate`. A summary expression should return one value per group, not one value per row. If the next column depends on a summary you just calculated, add a `mutate` step afterward. This is useful, for example, when converting a group mean to a different unit.
+
+## Use the summary in another analysis
+
+The summary is still a table. Here, `left_join` adds the basin name by matching `site`. Then `pivot_longer` stacks the mean and peak into one column, so you can plot the results by statistic.
+
+```{julia}
+station_info = DataFrame(site = ["A", "B"], basin = ["Upper", "Lower"])
+
+report_long = @dplyr report |>
+    left_join(station_info; by=site) |>
+    pivot_longer(avg_flow:peak_flow; names_to=statistic, values_to=flow) |>
+    arrange(site, statistic)
+```
+
+`left_join` keeps rows from the left table and fills unmatched right-hand columns with `missing`. Each station has one matching row here, so the join still has two rows. If a station has multiple matches, each matching right-hand row produces a result row. `pivot_longer` deliberately produces two rows per station: `statistic` identifies the original column, and `flow` holds its value.
+
+See the [reference](reference/index.qmd) for more verbs and selectors. When writing a new pipeline, start with a few rows and check the result after each step: Did it change the rows, columns, or grouping? Are the row counts and missing values what you expected?

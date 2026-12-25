@@ -1,0 +1,334 @@
+---
+title: Expression helpers
+---
+
+Use these helpers in column expressions inside [`@dplyr`](pipeline.qmd#dplyr), for example in [`mutate()`](mutate.qmd#mutate). The row-wise helpers work with columns and scalar arguments; the window helpers operate on the rows of the current group, or the whole table when ungrouped. The enclosing verb determines the table shape and grouping. `date_format()`, `which_min()`, `which_max()`, `Q2R()`, and `R2Q()` are also exported for use in ordinary Julia code.
+
+## `date_format()` {#date-format}
+
+Format dates or times as strings.
+
+**Usage:** `date_format(x, format)`.
+
+- `x`: A `Date`, `DateTime`, `Time`, or `missing`; or an `AbstractVector` of these values.
+- `format`: A Julia `Dates` pattern string or a `Dates.DateFormat` object. Use a `DateFormat` to supply a locale or reuse a parsed format.
+
+A scalar input returns a `String` or `missing`; a vector returns one value per input entry in the same order. This formats existing date or time values; it does not parse strings. Patterns follow Julia's `Dates` rules, not `strftime` (for example, `mm` means month and `MM` means minute).
+
+```{julia}
+using DataFrames, Dates, TableAlgebra
+
+observations = DataFrame(day=[Date(2024, 2, 29), missing, Date(2024, 3, 1)])
+labeled = @dplyr observations |> mutate(month_label=date_format(day, "yyyy-mm"))
+
+display(labeled)
+date_format(Time(14, 5), dateformat"HH:MM")
+```
+
+## `which_min()` {#which-min}
+
+Return the index of the first minimum in a vector.
+
+**Usage:** `which_min(x::AbstractVector)`.
+
+- `x`: A vector of values comparable with `<`, optionally containing `missing` or floating-point `NaN`.
+
+The result is an index into `x`, not the minimum value. Missing values and `NaN` are skipped; `nothing` is returned if no values remain. Ties go to the first occurrence. In a grouped expression, the index is relative to the vector passed for that group, not a row number in the parent table. Check for `nothing` before indexing.
+
+```{julia}
+using TableAlgebra
+
+travel_time = [missing, 46.0, 31.0, 31.0]
+display(which_min(travel_time))
+display(which_min([missing, NaN]))
+```
+
+Use [`slice_min()`](rows.qmd#slice-min) to select rows or [`which_max()`](#which-max) to find the opposite extreme.
+
+## `which_max()` {#which-max}
+
+Return the index of the first maximum in a vector.
+
+**Usage:** `which_max(x::AbstractVector)`.
+
+- `x`: A vector of values comparable with `>`, optionally containing `missing` or floating-point `NaN`.
+
+The result is an index into `x`, not the maximum value. Missing values and `NaN` are skipped; `nothing` is returned if no values remain. Ties go to the first occurrence. In a grouped expression, the index is relative to the vector passed for that group, not a row number in the parent table. Check for `nothing` before indexing.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["a", "b", "a", "b", "a"], level=[2.0, NaN, 7.0, 5.0, 7.0])
+peaks = @dplyr readings |> group_by(site) |> summarise(peak_index=which_max(level))
+```
+
+Use [`slice_max()`](rows.qmd#slice-max) to select rows or [`which_min()`](#which-min) to find the opposite extreme.
+
+## `Q2R()` {#q2r}
+
+Convert mean discharge to runoff depth in millimetres (mm) over a time interval.
+
+**Usage:** `Q2R(Q, area; dt=24)`.
+
+- `Q`: Mean discharge in cubic metres per second (m³/s), as a scalar or array.
+- `area`: Catchment area in square kilometres (km²).
+- `dt`: Interval length in hours, 24 by default.
+
+The conversion multiplies `Q` by `3.6 * dt / area` and acts elementwise on arrays. It does not sum across rows. In a grouped [`mutate()`](mutate.qmd#mutate), it receives the current group's column slice; `mutate()` keeps the row order and grouping. If area is constant within each group, pass `first(area_km2)` to use that group's area.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+flows = DataFrame(site=["a", "b", "a"], flow_cms=[2.0, 2.0, 4.0], area_km2=[36, 18, 36])
+runoff = @dplyr flows |> group_by(site) |>
+    mutate(runoff_mm=Q2R(flow_cms, first(area_km2); dt=5))
+
+display(groupcols(runoff))
+parent(runoff)
+```
+
+Use [`R2Q()`](#r2q) for the reverse conversion.
+
+## `R2Q()` {#r2q}
+
+Convert runoff depth over a time interval to mean discharge in cubic metres per second (m³/s).
+
+**Usage:** `R2Q(R, area; dt=24)`.
+
+- `R`: Runoff depth in millimetres (mm) over the interval, as a scalar or array.
+- `area`: Catchment area in square kilometres (km²).
+- `dt`: Interval length in hours, 24 by default.
+
+The conversion multiplies `R` by `area / (3.6 * dt)` and acts elementwise on arrays. As with [`Q2R()`](#q2r), a grouped `mutate()` passes the current group's column slice and preserves grouping; the conversion does not aggregate rows.
+
+```{julia}
+using TableAlgebra
+
+display(R2Q(86.4, 1))  # default interval: 24 hours
+R2Q([1.0, 2.0], 36; dt=5)
+```
+
+## `if_else()` {#if-else}
+
+Choose between two values per row, with an optional fallback for an unknown condition.
+
+**Usage:** `if_else(condition, yes, no, fallback=missing)` (`fallback` is positional).
+
+- `condition`: An expression yielding `true`, `false`, or `missing` per row.
+- `yes`, `no`: Values for `true` and `false`, respectively.
+- `fallback`: Value for a `missing` condition. The three result arguments can be scalars or row-aligned expressions.
+
+The result gives one choice per row for a column condition. Comparisons in `@dplyr` produce `missing` for a `missing` or `NaN` operand, so those conditions take the fallback. Branch expressions are evaluated before selection; do not use `if_else()` to guard an operation that would fail on unselected rows.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(level=[0.3, 1.2, NaN, missing])
+flagged = @dplyr readings |> mutate(status=if_else(level > 1.0, "high", "normal", "unknown"))
+```
+
+See [`case_when()`](#case-when) for several conditions.
+
+## `case_when()` {#case-when}
+
+Classify each row using the first matching rule.
+
+**Usage:** `case_when(condition => value, ...)`.
+
+- `condition`: A scalar or row-wise expression yielding `true`, `false`, or `missing`.
+- `value`: A scalar or row-wise expression returned when its condition is the first `true` condition.
+
+Rules are tested in the order written for each row. Both `false` and `missing` fall through to the next rule. If no condition matches, the result is `missing`; add `true => default` at the end for a different default. Conditions and value expressions are not evaluated lazily.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+parcels = DataFrame(kg=[0.8, 5.0, 22.0, missing])
+rated = @dplyr parcels |> mutate(band=case_when(ismissing(kg) => "unknown",
+                                               kg < 1 => "light",
+                                               kg <= 20 => "standard",
+                                               true => "heavy"))
+```
+
+See [`if_else()`](#if-else) when you have a single condition.
+
+## `coalesce()` {#coalesce}
+
+Take the first non-missing value per row.
+
+**Usage:** `coalesce(x, fallbacks...)`.
+
+- `x`, `fallbacks`: Columns, row-wise expressions, or scalars in priority order. Scalars are broadcast across rows.
+
+Inside `@dplyr`, Julia's `coalesce` is applied elementwise rather than to the column objects themselves. If all candidates for a row are `missing`, the result for that row is `missing`. `NaN` is a value, not a reason to try the next candidate. In ordinary Julia code, use `coalesce.(x, fallbacks...)` for elementwise behavior.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+prices = DataFrame(sale=[12, missing, missing], listed=[15, 18, missing])
+priced = @dplyr prices |> mutate(price=coalesce(sale, listed, 20))
+```
+
+See [`replace_missing()`](missing.qmd#replace-missing) for a single fallback or [`missing_if()`](#missing-if) to mark a sentinel value as missing first.
+
+## `missing_if()` {#missing-if}
+
+Turn a specified value into `missing` without dropping any rows.
+
+**Usage:** `missing_if(x, value)`.
+
+- `x`: Column or row-wise expression to check.
+- `value`: A scalar sentinel or a row-aligned expression to compare with `x`.
+
+Returns `missing` for matching values and otherwise keeps `x`. Matching uses `isequal` with signed zeros treated as equal; in particular, `missing_if(x, NaN)` also matches floating-point `NaN`. Existing missing values remain missing.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+sensors = DataFrame(level=[2.4, -999.0, missing, 1.8])
+cleaned = @dplyr sensors |> mutate(level=missing_if(level, -999.0))
+```
+
+See [`drop_missing()`](missing.qmd#drop-missing) to remove rows afterward or [`replace_missing()`](missing.qmd#replace-missing) to supply a fallback.
+
+## `as_float()` {#as-float}
+
+Convert real numbers or numeric text to floating-point values.
+
+**Usage:** `as_float(x)`.
+
+- `x`: A column or row-wise expression containing real numbers, strings, or `missing`.
+
+Returns a `Float64` per convertible value and `missing` for missing inputs, unparseable strings, and unsupported types. Strings use Julia's `Float64` parsing rules. Text such as `"NaN"` yields `NaN`, not `missing`.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+sensors = DataFrame(raw=["1.25", "offline", "NaN", missing])
+parsed = @dplyr sensors |> mutate(level=as_float(raw))
+```
+
+See [`as_integer()`](#as-integer) for integer output.
+
+## `as_integer()` {#as-integer}
+
+Convert real numbers or numeric text to Julia `Int` values by rounding down.
+
+**Usage:** `as_integer(x)`.
+
+- `x`: A column or row-wise expression containing real numbers, strings, or `missing`.
+
+For each value, the helper takes the floor (so `-2.1` becomes `-3`, not `-2`) and returns it as an `Int`. Missing values, failed parses, unsupported types, nonfinite numbers, and results outside the `Int` range yield `missing`. Strings are parsed as `Float64` first, so very large integers in text can lose precision; parse them directly as integers if exact representation matters.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+inventory = DataFrame(raw=["4.9", "-2.1", "unknown", missing])
+parsed = @dplyr inventory |> mutate(units=as_integer(raw))
+```
+
+See [`as_float()`](#as-float) to keep the fractional part.
+
+## `as_string()` {#as-string}
+
+Convert non-missing values to strings.
+
+**Usage:** `as_string(x)`.
+
+- `x`: A column or row-wise expression.
+
+Applies Julia's `string` to each non-missing value and leaves `missing` unchanged. For control over date or time formatting, use [`date_format()`](#date-format).
+
+```{julia}
+using DataFrames, TableAlgebra
+
+accounts = DataFrame(id=[120, missing, 305])
+text_ids = @dplyr accounts |> mutate(id_text=as_string(id))
+```
+
+## `row_number()` {#row-number}
+
+Number rows by their current position, starting at one.
+
+**Usage:** `row_number()`.
+
+The helper takes no arguments and yields the sequence `1` through the number of rows in the current group, or in the whole table if ungrouped. It does not sort or rank by a column. Use [`arrange()`](rows.qmd#arrange) first if another order is needed, or use the numbers in `filter()` to select positions within groups.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+visits = DataFrame(account=["a", "b", "a"], day=[3, 2, 1])
+numbered = @dplyr visits |>
+    arrange(day) |>
+    group_by(account) |>
+    mutate(visit=row_number()) |>
+    ungroup()
+```
+
+See [`ntile()`](#ntile) to assign positions to buckets.
+
+## `lag()` {#lag}
+
+Read a value from an earlier row in the current order.
+
+**Usage:** `lag(x, offset=1; default=missing)` (`offset` is positional).
+
+- `x`: Column or vector-valued expression to shift.
+- `offset`: Nonnegative integer number of rows to look back. Zero leaves positions unchanged.
+- `default`: Scalar padding for positions before the start. A non-missing default must convert to the element type of `x`.
+
+The result has the same length as `x`, padded at the beginning. The shift stays within the current group and does not skip missing values. An offset at least as large as the group yields only padding. Use [`arrange()`](rows.qmd#arrange) to establish the desired row order; `lag()` does not sort by itself.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(site=["a", "a", "b"], day=[1, 2, 1], level=[7, 10, 6])
+changes = @dplyr readings |>
+    arrange(day) |>
+    group_by(site) |>
+    mutate(delta=level - lag(level)) |>
+    ungroup()
+```
+
+See [`lead()`](#lead) for a value from a later row and [`group_by()`](groups.qmd#group-by) to define the group boundaries.
+
+## `lead()` {#lead}
+
+Read a value from a later row in the current order.
+
+**Usage:** `lead(x, offset=1; default=missing)` (`offset` is positional).
+
+- `x`: Column or vector-valued expression to shift.
+- `offset`: Nonnegative integer number of rows to look ahead. Zero leaves positions unchanged.
+- `default`: Scalar padding for positions beyond the end. A non-missing default must convert to the element type of `x`.
+
+The result has the same length as `x`, padded at the end. The shift stays within the current group and does not skip missing values. An offset at least as large as the group yields only padding. Use [`arrange()`](rows.qmd#arrange) to establish the desired row order; `lead()` does not sort by itself.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+schedule = DataFrame(stop=["A", "B", "C"], minute=[0, 8, 19])
+legs = @dplyr schedule |> mutate(next_stop=lead(stop; default="end"), travel=lead(minute) - minute)
+```
+
+See [`lag()`](#lag) for a value from an earlier row.
+
+## `ntile()` {#ntile}
+
+Assign non-missing values to nearly equal-sized buckets in ascending value order.
+
+**Usage:** `ntile(x, bins)`.
+
+- `x`: Column or vector-valued expression with orderable values.
+- `bins`: Positive integer giving the requested number of buckets.
+
+Returns one integer label per input row in its original position, leaving `missing` and `NaN` unranked (`missing`). Buckets are numbered from one; sizes differ by at most one, with larger buckets first. If there are fewer ranked rows than buckets, the highest labels are unused. Ties are broken in current row order and can be split across buckets. Buckets are computed independently within each group.
+
+```{julia}
+using DataFrames, TableAlgebra
+
+players = DataFrame(score=[15, 10, 10, 20, missing, 5])
+bucketed = @dplyr players |> mutate(bucket=ntile(score, 3))
+```
+
+Use `ntile(row_number(), 3)` to bucket by row position instead of value. Use [`!!bins`](pipeline.qmd#external) to read the number of buckets from a caller variable.

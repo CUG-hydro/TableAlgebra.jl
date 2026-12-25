@@ -1,0 +1,115 @@
+---
+title: "Select, move, extract, and rename columns"
+---
+
+Use `select()` to keep a subset of columns, `relocate()` to move columns without dropping any, `pull()` to extract a vector, and `rename()` or `rename_with()` to change names without changing column order. These verbs are used inside [`@dplyr`](pipeline.qmd#dplyr). Except for `pull()`, they return a `DataFrame` or `GroupedDataFrame`, matching the input's grouping status. None modifies the input.
+
+Run the examples below after creating this table:
+
+```{julia}
+using DataFrames, TableAlgebra
+
+observations = DataFrame(
+    site = ["B", "A", "B"],
+    day = [1, 1, 2],
+    flow_cms = [12.0, 9.0, 16.0],
+    rain_mm = [0.0, 3.0, 5.0],
+)
+```
+
+## `select()` {#select}
+
+Keep, reorder, and optionally rename columns in one step.
+
+**Usage:** `@dplyr table |> select(selectors...)`
+
+- `table`: a `DataFrame` or grouped table.
+- `selectors...`: [column selectors](selectors.qmd), or `new = old` to keep a single named column under a new name. Bare names, such as `flow_cms`, refer to columns, not Julia variables.
+
+**Returns:** A table with the same rows in the same order. With a [grouped input](groups.qmd#group-by), the result stays grouped. Keys not selected explicitly are prepended in grouping-key order, even if excluded. A selected key can be repositioned or renamed; grouping follows its alias unless the key is also selected under its original name.
+
+Selectors are processed from left to right. Repeated plain selections are deduplicated, and an alias for a previously selected plain column takes its place. You can give the same source more than one distinct alias, but output names must be unique. To keep all columns and only change names, use [`rename()`](#rename).
+
+A selection with no output columns is valid only for a zero-row input: DataFrames cannot represent a table with rows but no columns.
+
+```{julia}
+@dplyr observations |> select(site, flow = flow_cms)
+```
+
+```{julia}
+selected = @dplyr observations |> group_by(site) |> select(day, flow_cms)
+(keys = groupcols(selected), columns = names(selected))
+```
+
+## `relocate()` {#relocate}
+
+Move selected columns as a block, leaving all other columns in their relative order.
+
+**Usage:** `@dplyr table |> relocate(selectors...; before=anchor)` or `@dplyr table |> relocate(selectors...; after=anchor)`
+
+- `table`: a `DataFrame` or grouped table.
+- `selectors...`: at least one [column selector](selectors.qmd). The moved columns follow the selection order. If no columns match, the column order is unchanged.
+- `before`, `after`: optional anchor selectors; supply at most one. Without an anchor, the block moves to the front. With multiple matches, `before` uses the first matching column and `after` uses the last, both in the original column order. An empty match places the block at the front for `before` or the end for `after`.
+
+**Returns:** A table with the same rows, columns, and grouping keys; only column order changes. Anchors refer to the original positions, even if an anchor column is itself being moved. The verb does not accept renaming aliases.
+
+```{julia}
+names(@dplyr observations |> relocate(rain_mm))
+```
+
+```{julia}
+names(@dplyr observations |> relocate(site, day; after=everything()))
+```
+
+## `pull()` {#pull}
+
+Extract one column for use as a regular Julia vector.
+
+**Usage:** `@dplyr table |> pull(column)`
+
+- `table`: a `DataFrame` or grouped table.
+- `column`: one literal column name (for example, `flow_cms`, `:flow_cms`, or `"flow_cms"`) or one positive, 1-based integer position. The argument is required; there is no default to the last column.
+
+**Returns:** A copy of the column vector in table row order. A grouped input still yields one vector, not a vector per group. Use [`select()`](#select) if the result should remain a table.
+
+```{julia}
+@dplyr observations |> pull(flow_cms)
+```
+
+```{julia}
+@dplyr observations |> group_by(site) |> pull(1)
+```
+
+## `rename()` {#rename}
+
+Give individual columns new names without moving them.
+
+**Usage:** `@dplyr table |> rename(new = old, ...)`
+
+- `table`: a `DataFrame` or grouped table.
+- `new = old`: one or more name pairs, with the **new** name on the left and the **existing** name on the right. Use literal names, not positions or selector helpers.
+
+**Returns:** A table with the same rows and columns in the same order, with the specified names changed. A renamed grouping key is updated in the grouping information.
+
+Renames happen together, so names can be swapped in one call. Each source can be renamed only once, and final names must be unique, including those of untouched columns. `rename()` with no pairs leaves the names unchanged.
+
+```{julia}
+renamed = @dplyr observations |> group_by(site) |> rename(station = site, flow = flow_cms)
+(keys = groupcols(renamed), columns = names(renamed))
+```
+
+## `rename_with()` {#rename-with}
+
+Apply a naming rule to several columns without changing their values or positions.
+
+**Usage:** `@dplyr table |> rename_with(f, selectors...)`
+
+- `table`: a `DataFrame` or grouped table.
+- `f`: a Julia callable that receives one column name as a `String` and returns a `String` or `Symbol`. It does not receive the column's data.
+- `selectors...`: optional [column selectors](selectors.qmd). If omitted, all columns are renamed. If the selection matches nothing, no names change. Use [`rename()`](#rename) rather than `new = old` aliases here.
+
+**Returns:** A table with the same rows and column order. Grouping keys follow any name changes. As with `rename()`, generated names must be unique and must not collide with untouched columns.
+
+```{julia}
+names(@dplyr observations |> rename_with(uppercase, ends_with("_mm"), ends_with("_cms")))
+```

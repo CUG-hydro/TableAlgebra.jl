@@ -1,0 +1,227 @@
+---
+title: "Column selection helpers"
+---
+
+Column selectors describe *which existing columns* a verb uses. Write them inside [`@dplyr`](pipeline.qmd#dplyr) in [`select()`](columns.qmd#select), [`relocate()`](columns.qmd#relocate), [`rename_with()`](columns.qmd#rename-with), [`across()`](mutate.qmd#across), or another argument that accepts selectors. They are not standalone TableAlgebra functions. A helper can match zero, one, or many columns; the enclosing verb decides what to return and how to handle grouping keys. Name patterns and `where()` visit columns in table order.
+
+The examples show which column names each selector matches in this table:
+
+```{julia}
+using DataFrames, TableAlgebra
+
+readings = DataFrame(
+    site = ["B", "A"],
+    obs_day = [1, 2],
+    flow_cms = [12.0, missing],
+    rain_mm = [0.0, 3.0],
+    qc_ok = [true, false],
+    phase = [1 + 2im, 3 + 4im],
+    note = [missing, missing],
+)
+```
+
+## Names and positions {#column-names}
+
+Select one column by bare name (`site`), quoted symbol (`:site`), literal string (`"site"`), or positive, 1-based integer position (`1`). Use a string or Julia's `var"..."` syntax for names with spaces. An unknown name or out-of-bounds position is an error; a name-pattern helper with no matches instead selects nothing. Use [`!!`](#inject) for selectors stored in variables.
+
+```{julia}
+names(@dplyr readings |> select("flow_cms", 1))
+```
+
+## `Between()` {#between}
+
+**Usage:** `Between(first, last)` or `first:last`
+
+Select the range of consecutive columns from `first` through `last`, including both endpoints, in current table order. The endpoints are column names or 1-based positions. This is a column range, not an expression over the columns' values.
+
+```{julia}
+names(@dplyr readings |> select(obs_day:rain_mm))
+```
+
+```{julia}
+names(@dplyr readings |> select(Between(2, 4)))
+```
+
+## `c()` {#c}
+
+**Usage:** `c(selectors...)`
+
+Combine multiple selectors into one. Each argument can be a name, position, range, or helper. Results follow the order of the arguments, with duplicates removed at their first occurrence. `c()` selects nothing. Tuple and bracket syntax, such as `(site, flow_cms)` and `[site, flow_cms]`, also combine selectors.
+
+```{julia}
+names(@dplyr readings |> select(c(rain_mm, site, ends_with("_mm"))))
+```
+
+## `Cols()` {#cols}
+
+**Usage:** `Cols(selectors...)`
+
+An alternative spelling of [`c()`](#c) inside `@dplyr`: combine selectors in order and remove duplicates. To select by a predicate on column *values or types*, use [`where()`](#where), not `Cols(predicate)`.
+
+```{julia}
+names(@dplyr readings |> select(Cols(site, ends_with("_cms"))))
+```
+
+## `everything()` {#everything}
+
+**Usage:** `everything()` or `:`
+
+Select all columns in table order. In `select()`, place named columns first and follow with `everything()` to bring them to the front without dropping the rest. In [`across()`](mutate.qmd#across), grouping keys are automatically left out of this selection.
+
+```{julia}
+names(@dplyr readings |> select(flow_cms, everything()))
+```
+
+## `starts_with()` {#starts-with}
+
+**Usage:** `starts_with(prefix)`
+
+Select columns whose names start with the given string `prefix`. String matching is case-sensitive. The argument is evaluated in the surrounding Julia scope, so a variable containing the prefix does not need `!!`.
+
+```{julia}
+prefix = "obs_"
+names(@dplyr readings |> select(starts_with(prefix)))
+```
+
+## `startswith()` {#startswith}
+
+**Usage:** `startswith(prefix)`
+
+Alias for [`starts_with()`](#starts-with) in a selector. The test is on the column name, not on the values in a text column.
+
+## `ends_with()` {#ends-with}
+
+**Usage:** `ends_with(suffix)`
+
+Select columns whose names end with the given string `suffix`, with case-sensitive matching. As with `starts_with()`, a variable containing the pattern is read from Julia scope.
+
+```{julia}
+names(@dplyr readings |> select(ends_with("_mm")))
+```
+
+## `endswith()` {#endswith}
+
+**Usage:** `endswith(suffix)`
+
+Alias for [`ends_with()`](#ends-with) in a selector.
+
+## `contains()` {#contains}
+
+**Usage:** `contains(text)`
+
+Select columns with `text` anywhere in their names, using case-sensitive substring matching for a string. Use [`matches()`](#matches) for regular expressions.
+
+```{julia}
+names(@dplyr readings |> select(contains("ai")))
+```
+
+## `matches()` {#matches}
+
+**Usage:** `matches(pattern)` or `matches(pattern, flags)`
+
+Select columns whose names match a Julia regular expression. `pattern` can be a `Regex` such as `r"_(cms|mm)$"` or a string such as `raw"_(cms|mm)$"`. For a string, optional Julia regex `flags` such as `"i"` control compilation. A regex literal can also appear directly as a selector. Matching is not anchored unless the pattern supplies anchors.
+
+```{julia}
+names(@dplyr readings |> select(matches(raw"_(CMS|MM)$", "i")))
+```
+
+```{julia}
+names(@dplyr readings |> select(r"^qc_"))
+```
+
+## `where()` {#where}
+
+**Usage:** `where(predicate)`
+
+Select columns for which `predicate(column)` returns `true`. The predicate receives the full column vector from the current table, even when the verb computes results by group. It can inspect the column's element type or its values. Return one `Bool` per column, not a vector of row predicates; use [`filter()`](rows.qmd#filter) for row selection.
+
+The type predicates below are recognized as bare names inside `where()`. They test the declared element type after removing `Missing`, not the type of each observed value. Consequently a `Union{Missing,Float64}` column can match even if all values are missing, but a `Missing`-only column does not match any of these predicates. A column declared as `Any` will not match just because its current values happen to be numbers.
+
+```{julia}
+names(@dplyr readings |> select(where(v -> any(ismissing, v))))
+```
+
+## `is_numeric` {#is-numeric}
+
+**Usage:** `where(is_numeric)`
+
+Select columns whose nonmissing element type is a subtype of `Real`, except `Bool`. This is useful for selecting ordinary measurements while leaving Boolean flags and complex values alone.
+
+```{julia}
+names(@dplyr readings |> select(where(is_numeric)))
+```
+
+## `is_number` {#is-number}
+
+**Usage:** `where(is_number)`
+
+Select columns whose nonmissing element type is a subtype of `Number`. This includes complex numbers and `Bool`, unlike [`is_numeric`](#is-numeric).
+
+```{julia}
+names(@dplyr readings |> select(where(is_number)))
+```
+
+## `is_integer` {#is-integer}
+
+**Usage:** `where(is_integer)`
+
+Select columns whose nonmissing element type is a subtype of `Integer`. In Julia that includes `Bool`; it does not include floating-point columns whose values happen to be whole numbers.
+
+```{julia}
+names(@dplyr readings |> select(where(is_integer)))
+```
+
+## `is_float` {#is-float}
+
+**Usage:** `where(is_float)`
+
+Select columns whose nonmissing element type is a subtype of `AbstractFloat`, including nullable floating-point columns.
+
+```{julia}
+names(@dplyr readings |> select(where(is_float)))
+```
+
+## `is_string` {#is-string}
+
+**Usage:** `where(is_string)`
+
+Select columns whose nonmissing element type is a subtype of `AbstractString`. The test does not coerce symbols, characters, or numbers to strings.
+
+```{julia}
+names(@dplyr readings |> select(where(is_string)))
+```
+
+## Exclusion {#exclude}
+
+**Usage:** `-selector` or `!selector` as a selection argument
+
+In verbs such as `select()` and `rename_with()`, a leading exclusion starts with all columns and removes its matches. After an inclusion, an exclusion removes matches from the selection assembled so far; a later inclusion can add them back. Use `-2` to exclude the second column. Combine exclusions as `!c(x, y)`, not `c(!x, !y)`. The [`select()`](columns.qmd#select) rules still keep any required grouping keys.
+
+```{julia}
+names(@dplyr readings |> select(-c(qc_ok, phase, note)))
+```
+
+```{julia}
+names(@dplyr readings |> select(site, obs_day:rain_mm, !obs_day))
+```
+
+## `Not()` {#not}
+
+**Usage:** `Not(selector)`
+
+An alternative to `-selector` or `!selector` in verbs that accept [exclusion](#exclude). In this syntax `Not()` removes matches from the selection so far; it does not add the full complement after a prior inclusion.
+
+```{julia}
+names(@dplyr readings |> select(site:flow_cms, Not(obs_day)))
+```
+
+## Injecting selectors with `!!` {#inject}
+
+**Usage:** `!!value` or `!!(expression)`
+
+Read a selector from the calling Julia scope rather than treating the variable name as a column. The value can be a column name, a vector of names or positions, or another DataFrames selector such as a `Regex`. The runtime selector is resolved against the current table. Injecting a vector of names does not ignore names missing from the table.
+
+```{julia}
+keep = [:site, :rain_mm, :flow_cms]
+names(@dplyr readings |> select(!!keep))
+```

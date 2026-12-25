@@ -1,0 +1,258 @@
+---
+title: "Rows"
+---
+
+Use [`filter()`](#filter) to keep rows by condition, [`distinct()`](#distinct) to remove duplicates, and [`arrange()`](#arrange) to change row order. Use [`slice()`](#slice) and its helpers to take rows by position, rank, or at random. These verbs are used inside [`@dplyr`](pipeline.qmd#dplyr).
+
+Run this setup once, then run any example below. The examples show row IDs where the full table is not needed.
+
+```{julia}
+using DataFrames, Statistics, Random, TableAlgebra
+
+obs = DataFrame(
+    id   = 1:8,
+    site = ["B", "A", "B", "A", "B", "C", "A", "B"],
+    day  = [1, 1, 2, 2, 3, 1, 3, 4],
+    flow = [22.0, 22.0, 12.0, 30.0, 22.0, missing, NaN, 18.0],
+)
+```
+
+## `filter()` {#filter}
+
+Keep rows that satisfy all conditions.
+
+**Usage:** `filter(conditions...; by=nothing)`
+
+- `conditions`: Zero or more expressions. Each must return a scalar or a vector of one value per row, using only `true`, `false`, or `missing`. A scalar applies to every row in the current table or group. With no conditions, all rows are kept.
+- `by`: Optional column selection for this step only. Use a name such as `site`, a tuple such as `(site, day)`, or a selector such as [`starts_with("site")`](selectors.qmd#starts-with). Do not supply grouping columns through `by` on an already grouped table.
+
+Only `true` keeps a row: both `false` and `missing` drop it. Ordinary comparisons involving `missing` or a floating-point `NaN` are treated as missing, even with `!=`. Use `ismissing(x)` or `isnan(x)` to test for those values explicitly. Comma-separated conditions are combined with AND; use `||` for elementwise OR. Do not rely on one condition to guard evaluation of another. Bare names refer to columns; use [`!!name`](pipeline.qmd#external) for a caller variable.
+
+The result has all original columns and retains the input row order. With [`group_by()`](groups.qmd#group-by), each condition sees the current group (so `mean(flow)` uses the group mean), and the result retains the grouping keys. With `by`, the conditions are evaluated per group but the result is ungrouped.
+
+```{julia}
+threshold = 19.0
+(@dplyr obs |> filter(flow > !!threshold, day >= 2)).id
+```
+
+```{julia}
+(@dplyr obs |> filter(ismissing(flow) || isnan(flow))).id
+```
+
+```{julia}
+# Remove non-finite readings before calculating each site's mean.
+above_mean = @dplyr obs |> filter(isfinite(flow)) |> filter(flow > mean(flow); by=site)
+above_mean.id
+```
+
+## `distinct()` {#distinct}
+
+Keep the first row for each unique combination of key values.
+
+**Usage:** `distinct(columns...; keep_all=false)`
+
+- `columns`: Column names, supplied as bare names or literal strings. Omit them to compare entire rows. Repeating a name has no effect. To deduplicate on a computed value, create a column with [`mutate()`](mutate.qmd#mutate) first.
+- `keep_all`: If `false` (the default), return only the key columns. If `true`, return all columns from the first matching row, not a summary of the duplicates.
+
+Rows stay in their original relative order. With explicit keys and `keep_all=false`, columns follow the order requested. On a grouped table, deduplication is within each group, grouping is retained, and any grouping columns not explicitly requested are placed before the requested columns. In key comparisons, repeated `missing` values match, repeated `NaN` values match, and `-0.0` and `0.0` match. Use [`arrange()`](#arrange) first if a particular duplicate should win.
+
+```{julia}
+(@dplyr obs |> distinct(site)).site
+```
+
+```{julia}
+(@dplyr obs |> distinct(site; keep_all=true)).id
+```
+
+```{julia}
+# Keep one record per flow value within each site, not across sites.
+readings = @dplyr obs |> group_by(site) |> distinct(flow; keep_all=true) |> ungroup()
+readings.id
+```
+
+## `arrange()` {#arrange}
+
+Sort rows by one or more columns without dropping rows or changing columns.
+
+**Usage:** `arrange(columns...; by_group=false)`
+
+- `columns`: Bare column names, in precedence order. A later column breaks ties on the preceding columns. Each key sorts ascending unless wrapped in [`desc()`](#desc). Use [`mutate()`](mutate.qmd#mutate) first to sort on a computed key.
+- `by_group`: If `true`, put the existing grouping columns first as ascending sort keys. If there are no groups, this option has no effect.
+
+The sort is stable: rows tied on all keys keep their input order. For each key, `missing` and floating-point `NaN` sort after nonmissing values even in descending order. Strings use Julia's default, case-sensitive order. With no sort keys (including group keys), row order is unchanged.
+
+A grouped input stays grouped, but grouping does not change sort precedence unless `by_group=true`. By default, sorting is global and rows from different groups may be interleaved.
+
+```{julia}
+(@dplyr obs |> arrange(day, site)).id
+```
+
+```{julia}
+within_site = @dplyr obs |> group_by(site) |> arrange(flow; by_group=true) |> ungroup()
+within_site.id
+```
+
+## `desc()` {#desc}
+
+Mark a single key in [`arrange()`](#arrange) for descending sort.
+
+**Usage:** `arrange(desc(column), ...)`
+
+`column` is a single bare column name, not a tuple or a computed expression. `desc()` is not a standalone verb and does not transform column values. It changes only that key's direction; other keys keep their own direction. The enclosing `arrange()` determines the result shape and grouping, and `missing` and `NaN` still sort last for the descending key.
+
+```{julia}
+# Highest flow first; for equal flow, put earlier days first.
+(@dplyr obs |> arrange(desc(flow), day)).id
+```
+
+## `head()` {#head}
+
+Take the first few rows in their current order, typically for a preview.
+
+**Usage:** `head()` or `head(n)`
+
+`n` defaults to `6` and must be a nonnegative integer. If it exceeds the available rows, all available rows are returned; `0` returns no rows. The result keeps all columns. On a grouped table, `head()` takes up to `n` rows from each group in input group order and retains the grouping keys. To preview the first `n` rows of the whole table, call [`ungroup()`](groups.qmd#ungroup) first.
+
+Unlike [`slice_head()`](#slice-head), `head()` defaults to six rows and does not support proportional sizes, negative counts, or temporary grouping.
+
+```{julia}
+(@dplyr obs |> head()).id
+```
+
+```{julia}
+preview = @dplyr obs |> group_by(site) |> head(1) |> ungroup()
+preview.id
+```
+
+## `slice()` {#slice}
+
+Keep or drop rows by their 1-based positions in the current table or group.
+
+**Usage:** `slice(positions...; by=nothing)`
+
+- `positions`: One or more integer-valued indices, ranges, vectors, or tuples; caller variables can be used directly. Positive indices select rows in the order given and can repeat rows. Negative indices exclude positions and keep the remaining rows in their original relative order within each group. Do not mix positive and negative indices, even if one would be out of bounds.
+- `by`: A bare column name or a tuple of bare column names for [temporary grouping](#slice-grouping).
+
+Zero, `missing`, `NaN`, and out-of-range indices are ignored. With no indices, the result has zero rows. All columns are kept. Positions restart at 1 for each group, and existing grouping keys are retained. Positions are not values in an ID column; use [`filter()`](#filter) to match IDs or other values.
+
+```{julia}
+positions = [4, 1, 4]
+(@dplyr obs |> slice(positions)).id
+```
+
+```{julia}
+(@dplyr obs |> slice(-(2:6))).id
+```
+
+```{julia}
+(@dplyr obs |> slice(1; by=site)).id
+```
+
+### Slice grouping {#slice-grouping}
+
+`slice()` and every `slice_*()` helper keep all columns. With [`group_by()`](groups.qmd#group-by), they select rows separately per group, emit the selected rows in sorted group-key order, and retain the grouping keys. On an ungrouped table, `by=site` or `by=(site, day)` groups for that verb alone. The result is ungrouped, with group blocks ordered by first appearance in the input. `by` takes bare names, not selector expressions, and cannot specify columns on an already grouped table.
+
+### Slice helper sizes and ranking {#slice-helper-arguments}
+
+All five `slice_*()` helpers take `n` or `prop`, not both. If neither is given, the requested size is one row per table or group. Use positional `n` only with `slice_head()`, `slice_tail()`, or `slice_sample()`; it is an alternative to `n=...`.
+
+- `n`: A whole-number count. A negative count subtracts its magnitude from the number of available rows.
+- `prop`: A proportion of the table or group size. The product rounds toward zero. A negative proportion subtracts that many rows from the available count (for example, five rows with `prop=-0.25` give four rows).
+
+Requested sizes are clipped to zero and the number of available rows. Positive sizes with [`slice_sample(replace=true)`](#slice-sample) can exceed the available count. For [`slice_min()`](#slice-min) and [`slice_max()`](#slice-max), the requested size sets a cutoff, not necessarily the final row count:
+
+- `with_ties=true` includes all rows tied at the cutoff and may return more rows. `with_ties=false` resolves ties in input order.
+- Each ranking key places `missing` and floating-point `NaN` last in either direction. `na_rm=false` allows these rows to be selected. `na_rm=true` drops selected rows with `missing` or `NaN` in any ranking column. This can return fewer rows than requested because rows are not backfilled. To rank only complete rows, filter those values out before slicing.
+
+## `slice_head()` {#slice-head}
+
+Take the first rows in the current order. A negative size drops rows from the end instead.
+
+**Usage:** `slice_head(n; by=nothing)` or `slice_head(; n=1, prop=nothing, by=nothing)`
+
+`n` is a count, `prop` a proportion, and `by` an optional grouping key or tuple. See [size rules](#slice-helper-arguments) and [grouping](#slice-grouping). The result retains all columns and keeps the selected rows in their original relative order within each group. Use [`arrange()`](#arrange) first if the input is not in the desired order.
+
+```{julia}
+(@dplyr obs |> slice_head(n=2; by=site)).id
+```
+
+```{julia}
+(@dplyr obs |> slice_head(prop=0.5)).id
+```
+
+## `slice_tail()` {#slice-tail}
+
+Take the last rows in the current order. A negative size drops rows from the beginning instead.
+
+**Usage:** `slice_tail(n; by=nothing)` or `slice_tail(; n=1, prop=nothing, by=nothing)`
+
+`n` is a count, `prop` a proportion, and `by` an optional grouping key or tuple. See [size rules](#slice-helper-arguments) and [grouping](#slice-grouping). The result retains all columns; it does not reverse the selected rows within each group. Use [`slice_max()`](#slice-max) instead to select the largest values regardless of the input order.
+
+```{julia}
+(@dplyr obs |> slice_tail(n=2; by=site)).id
+```
+
+```{julia}
+(@dplyr obs |> slice_tail(n=-1)).id
+```
+
+## `slice_min()` {#slice-min}
+
+Keep the rows with the smallest values, in ascending rank order within each group.
+
+**Usage:** `slice_min(order_by; n=1, prop=nothing, by=nothing, with_ties=true, na_rm=false)`
+
+`order_by` is a bare column name or a tuple of bare names, for example `(flow, day)`. Pass it either positionally or as `order_by=...`. With a tuple, the first column is the primary key and later columns break ties. All keys rank in the same direction. As for [`slice_max()`](#slice-max), `n` or `prop` sets the cutoff, `by` provides temporary grouping, `with_ties` controls ties, and `na_rm` controls missing ranking values. The result keeps all columns and follows the [shared size and ranking rules](#slice-helper-arguments) and [grouping rules](#slice-grouping).
+
+```{julia}
+(@dplyr obs |> slice_min(order_by=flow, n=2)).id
+```
+
+```{julia}
+# Day 1 fills the first three positions, but the third row has missing flow.
+(@dplyr obs |> slice_min((day, flow); n=3, na_rm=true)).id
+```
+
+## `slice_max()` {#slice-max}
+
+Keep the rows with the largest values, in descending rank order within each group.
+
+**Usage:** `slice_max(order_by; n=1, prop=nothing, by=nothing, with_ties=true, na_rm=false)`
+
+`order_by` is a bare column name or a tuple of bare names, supplied positionally or as `order_by=...`. Later keys break ties, and all keys rank in descending order; do not wrap them in `desc()`. Use [`arrange()`](#arrange) followed by [`slice_head()`](#slice-head) for mixed sort directions. `n` or `prop` sets the cutoff, `by` provides temporary grouping, `with_ties` controls ties, and `na_rm` controls missing ranking values. The result keeps all columns and follows the [shared size and ranking rules](#slice-helper-arguments) and [grouping rules](#slice-grouping).
+
+```{julia}
+# Site B has two tied peaks. Site C has no observed flow.
+(@dplyr obs |> slice_max(flow; by=site, na_rm=true)).id
+```
+
+```{julia}
+# Prefer the later day when peak flows tie.
+(@dplyr obs |> slice_max((flow, day); by=site, na_rm=true)).id
+```
+
+```{julia}
+(@dplyr obs |> slice_max(flow; n=2, with_ties=false)).id
+```
+
+## `slice_sample()` {#slice-sample}
+
+Draw a uniform random sample from the table or separately from each group.
+
+**Usage:** `slice_sample(n; by=nothing, replace=false)` or `slice_sample(; n=1, prop=nothing, by=nothing, replace=false)`
+
+`n` is a count, `prop` a proportion, and `by` an optional grouping key or tuple. With `replace=false` (the default), rows are drawn without replacement and the sample cannot exceed the table or group size. With `replace=true`, the same row can be drawn more than once, and a positive requested size can exceed the number of available rows. An empty input produces no draws. See [size rules](#slice-helper-arguments) and [grouping](#slice-grouping).
+
+The result keeps all columns and lists rows in draw order within each group, not in input order. Even drawing all rows without replacement can change their order. Use `Random.seed!` before the pipeline to reproduce draws in the same Julia environment. There is no weighted sampling option.
+
+```{julia}
+Random.seed!(42)
+check = @dplyr obs |> slice_sample(n=2; by=site)
+@dplyr check |> select(site, id)
+```
+
+```{julia}
+# Sampling with replacement can draw three rows from a one-row table.
+replicates = @dplyr obs |> filter(site == "C") |> slice_sample(3; replace=true)
+replicates.id
+```
