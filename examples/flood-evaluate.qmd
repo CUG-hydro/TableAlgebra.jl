@@ -1,0 +1,49 @@
+---
+title: 洪水模拟评估
+---
+
+`flood_evaluate` 按事件比较实测与模拟流量的洪峰、峰现位置和径流深。每次调用评估一个站点。
+
+## 输入
+
+数据表至少包含 `time::Date` 或 `DateTime`、实测流量 `Q_obs` 和模拟流量 `Q_sim`（m³/s）。两列流量须为相同类型的浮点向量；可包含部分 `NaN`，但每个事件的实测和模拟序列均须有有效值。
+
+```{julia}
+using DataFrames, Dates, TableAlgebra
+
+time = [DateTime(2024, 1, day, hour) for (day, hour) in
+        ((1, 0), (1, 1), (1, 2), (1, 3), (5, 0), (5, 1), (5, 2), (5, 3))]
+df = DataFrame(; time,
+    Q_obs=[0.0, 120, 140, 0, 0, 150, 180, 0],
+    Q_sim=[0.0, 110, 145, 5, 0, 160, 170, 5])
+df
+```
+
+事件窗口是含有 `group_name`、`date_beg`、`date_end` 列的表，起止时间均包含在事件内。既可自行提供，也可使用 [`flood_divide`](flood-divide.qmd) 的第二个返回值。
+
+```{julia}
+info_events = DataFrame(group_name=["event1", "event2"],
+    date_beg=[DateTime(2024, 1, 1), DateTime(2024, 1, 5)],
+    date_end=[DateTime(2024, 1, 1, 3), DateTime(2024, 1, 5, 3)])
+info_events
+```
+
+## 评估结果
+
+`area::Real` 为流域面积（km²，默认 322）；`dt::Integer` 为时间步长（小时，默认 24），应与数据实际间隔一致。`at_obs_peak::Bool` 默认为 `false`，分别取实测与模拟洪峰；设为 `true` 时，模拟洪峰取实测洪峰时刻对应的模拟流量。
+
+```{julia}
+result = flood_evaluate(df, info_events; area=322, dt=1)
+@assert nrow(result) == 6
+result
+```
+
+每个有效事件包含 `Qmax`（洪峰流量，m³/s）、`Qtime`（洪峰在事件内的行位置，从 1 开始）和 `R`（径流深，mm）三行。`obs` 和 `sim` 分别为实测与模拟指标，`err` 为模拟减实测，`err_permit` 为容许误差，`passed` 表示是否合格。评估保留输入行序，不会自动排序；空窗口不产生评估结果。
+
+也可传入同类型的浮点向量：
+
+```{julia}
+by_vector = flood_evaluate(df.Q_obs, df.Q_sim, df.time, info_events; area=322, dt=1)
+@assert isequal(result, by_vector)
+by_vector
+```

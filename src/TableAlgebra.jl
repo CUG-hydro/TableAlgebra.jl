@@ -50,6 +50,7 @@ include("inspect.jl")
 include("nest.jl")
 include("Hydrology/base.jl")
 include("Hydrology/melt_list.jl")
+include("Hydrology/Hydrology.jl")
 
 include("core/keys.jl")
 include("precompile.jl")

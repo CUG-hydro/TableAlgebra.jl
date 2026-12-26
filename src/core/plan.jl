@@ -91,7 +91,7 @@ function plan(block)
                 op, x = expr.args[1:2]
                 k = findfirst(==(op), reductions)
                 isnothing(k) && throw(ArgumentError("unsupported reduction: $op"))
-                na_rm = parse_na_rm(@view expr.args[3:end])
+                na_rm = length(expr.args) == 2 ? false : parse_na_rm((expr.args[3],))
                 isnothing(na_rm) && throw(ArgumentError("expected na_rm = true or false"))
                 push!(steps, Step(13+k, column(x), na_rm))
             end
@@ -388,10 +388,13 @@ end
 function expand_query(df, block; native)
     calls = query_calls(block)
     isempty(calls) && throw(ArgumentError("expected a table verb"))
-    if any(c -> is_call(c, :summarize), calls)
-        calls = [is_call(c, :summarize) ? Expr(:call, :summarise, c.args[2:end]...) : c for c in calls]
-        block = Expr(:block, calls...)
+    normalized = false
+    for (i, call) in enumerate(calls)
+        is_call(call, :summarize) || continue
+        calls[i] = Expr(:call, :summarise, call.args[2:end]...)
+        normalized = true
     end
+    normalized && (block = Expr(:block, calls...))
     # Don't build both grouped and native plans when there is nothing to fuse.
     if length(calls) == 1 || all(c -> is_call(c, :mutate), calls) || any(has_local_by, calls)
         return table_query(esc(df), calls; native)

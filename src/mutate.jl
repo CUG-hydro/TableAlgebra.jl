@@ -73,7 +73,9 @@ function transform_column!(table, m)
        isempty(metadatakeys(table)) && isempty(colmetadatakeys(table))
         cols = mutation_columns(table, m.inputs)
         if all(c -> c isa Vector, cols)
-            table[!, m.name] = column_broadcast(m.f, cols...)
+            # Only unary calls benefit from column_broadcast when all inputs are vectors.
+            apply = length(m.inputs) == 1 ? column_broadcast : broadcast
+            table[!, m.name] = apply(m.f, cols...)
             return table
         end
     end

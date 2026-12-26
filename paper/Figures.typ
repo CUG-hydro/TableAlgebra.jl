@@ -1,9 +1,8 @@
-// From the repository root, with the bench dependencies from paper/README.md:
+// Refresh this figure collection from existing data: ./paper/RunALL.sh
+// To remeasure Rust results, use the bench dependencies from paper/README.md:
 // cargo build --locked --profile julia --example paper_queries
 // target_dir=$(cargo metadata --no-deps --format-version=1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 // python3 -B paper/code/dplyr_rs.py "$target_dir/julia/examples/paper_queries" paper/results
-// Rscript --vanilla bench/Figures/plot_verbs.R --figures
-// typst compile paper/Figures.typ paper/Figures.pdf
 #import "lib.typ": ink, muted, teal, border, mid, group, fixed, median, verbs, workflows, queries, query-cell, query-time
 #import "combinations.typ": growth, package-row, submissions, trials, total, dispatch
 
@@ -32,7 +31,7 @@
 // Use $out from “Julia 三包对照” in paper/README.md (Julia 1.13.4, DataFrames 1.8.3, dplyr 0.1.1).
 // From the repository root, after normal package precompilation:
 // DPLYR_JL_LIBRARY='' python3 -Bu paper/code/startup.py "$out" specialization-pure > paper/results/specialization_pure.csv
-// typst compile paper/Figures.typ paper/Figures.pdf
+// ./paper/RunALL.sh
 #let specialization = csv("results/specialization_pure.csv", row-type: dictionary)
 
 = 项目架构：查询如何从宏展开走到执行？
@@ -68,7 +67,7 @@
   caption: [16 项查询的首次与稳定耗时中位数（单线程，对数轴，越低越快）。虚线左侧为 11 个单动词，右侧为 5 个工作流。单动词取 3 个新进程的首次执行和预热后 21 次执行的中位数，工作流分别为 5 个进程和 41 次。TidyPolars 路径可调用 Rust；TableAlgebra.jl 不加载原生库。绿色 Rust 齿轮标志表示独立的 dplyr-rs。],
 ) <single-queries>
 
-*Rust 对照测了什么？* 本次补测 dplyr-rs（Polars 0.55.2，单线程），其余五组沿用原始记录。管道计时包括生成结果表；单独测 `group_by` 时，还要列出每组包含哪些行，不能只记下分组列名。连接和 Huber 回归等步骤通过 Polars 接口补齐。
+*Rust 对照测了什么？* dplyr-rs 使用 Polars 0.55.2，单线程。TableAlgebra.jl 单独复测，其余实现沿用既有记录。管道计时包括生成结果表；单独测 `group_by` 时，还要列出每组包含哪些行，不能只记下分组列名。连接和 Huber 回归等步骤通过 Polars 接口补齐。
 
 #import "compilation.typ": cache-time
 #import "startup.typ": loads, result

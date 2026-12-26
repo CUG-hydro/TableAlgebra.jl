@@ -36,8 +36,9 @@ end
     df = DataFrame(id=[2, 1, 3, 2], data=[DataFrame(x=11:12), DataFrame(x=Int[]),
         missing, DataFrame(y=[13])])
     expected = DataFrame(id=[2, 2, 2], x=[11, 12, missing], y=[missing, missing, 13])
+    expand_data(table, keep) = @dplyr table |> unnest(data; keep_empty=keep)
     @test isequal(@dplyr(df |> unnest(data)), expected)
-    @test isequal(@dplyr(df |> unnest(data; keep_empty=true)),
+    @test isequal(@inferred(expand_data(df, true)),
         DataFrame(id=[2, 2, 1, 3, 2], x=[11, 12, missing, missing, missing],
                   y=[missing, missing, missing, missing, 13]))
     @test isequal(@dplyr(df |> unnest(data; names_sep="_")),
@@ -45,12 +46,62 @@ end
     @test (@dplyr df[1:0, :] unnest(data)) == DataFrame(id=Int[])
     @test (@dplyr df[2:2, :] unnest(data)) == DataFrame(id=Int[], x=Int[])
     @test (@dplyr DataFrame(data=[DataFrame(x=[1])]) unnest(data)) == DataFrame(x=[1])
-    grouped = @dplyr df |> group_by(id; drop=false) |> unnest(data)
+    groups = @dplyr df |> group_by(id; drop=false)
+    grouped = @inferred DataFrame expand_data(groups, false)
     @test groupcols(grouped) == [:id]
     @test DataFrames.metadata(parent(grouped), "dplyr.drop") === false
     @test isequal(parent(grouped), expected)
     @test_throws ArgumentError @dplyr df unnest(id)
     @test_throws ArgumentError @dplyr df unnest(id, data)
+end
+
+@testset "unnest: keep empty rows and observed column types" begin
+    left = DataFrame(x=[1, 2], label=["a", "b"], score=Union{Missing,Float64}[missing, missing])
+    right = left[2:2, :]
+    df = DataFrame(id=1:5, data=Any[missing, left, empty(left), right, missing], tag='a':'e')
+    expected = DataFrame(id=[1, 2, 2, 3, 4, 5], tag=collect("abbcde"),
+        data_x=[missing, 1, 2, missing, 2, missing],
+        data_label=[missing, "a", "b", missing, "b", missing], data_score=fill(missing, 6))
+    got = @dplyr df |> group_by(id; drop=false) |> unnest(data; keep_empty=true, names_sep="_")
+    @test groupcols(got) == [:id]
+    @test DataFrames.metadata(parent(got), "dplyr.drop") === false
+    @test isequal(parent(got), expected)
+    @test typeof.(eachcol(parent(got))) == typeof.(eachcol(expected))
+    @test isequal(@dplyr(df[2:2, :] |> unnest(data; keep_empty=true)),
+                  @dplyr(df[2:2, :] |> unnest(data)))
+    @test_throws ArgumentError @dplyr DataFrame(x=df.id, data=df.data) unnest(data; keep_empty=true)
+
+    # Empty frames participate in promotion, but padding uses observed values, like map.
+    mixed = DataFrame(data=Any[DataFrame(x=[1]), DataFrame(y=String[], x=Float64[]),
+                               DataFrame(), missing, DataFrame(x=[2])])
+    out = @dplyr mixed unnest(data; keep_empty=true)
+    @test propertynames(out) == [:x, :y]
+    @test isequal(out.x, [1.0, missing, missing, missing, 2.0])
+    @test eltype(out.x) == Union{Missing,Float64}
+    @test out.y isa Vector{Missing}
+    empty_only = @dplyr mixed[2:4, :] unnest(data; keep_empty=true)
+    @test size(empty_only) == (3, 2)
+    @test all(col -> col isa Vector{Missing}, eachcol(empty_only))
+    @test (@dplyr df[[1, 5], :] unnest(data; keep_empty=true)) == select(df[[1, 5], :], Not(:data))
+
+    # DataFrames preserves notes on concatenation; padding rebuilds the inner columns.
+    source = DataFrame(v=Any[1, 2.0], flag=BitVector([true, false]); copycols=false)
+    DataFrames.colmetadata!(source, :v, "label", "value"; style=:note)
+    nested = DataFrame(data=Any[source, missing])
+    ordinary = @dplyr nested unnest(data)
+    @test DataFrames.colmetadata(ordinary, :v, "label") == "value"
+    padded = @dplyr nested unnest(data; keep_empty=true)
+    @test isempty(DataFrames.colmetadatakeys(padded))
+    @test padded.v isa Vector{Union{Missing,Real}}
+    @test isequal(padded.flag, [true, false, missing])
+
+    calls = Symbol[]
+    record(key, value) = (push!(calls, key); value)
+    data, keep_empty, names_sep = :unused, true, "_"
+    result = @dplyr record(:input, df) |> unnest(!!record(:column, :data);
+        keep_empty=record(:keep, keep_empty), names_sep=record(:sep, names_sep))
+    @test calls == [:input, :column, :keep, :sep]
+    @test isequal(result, expected)
 end
 
 @testset "unnest_longer" begin

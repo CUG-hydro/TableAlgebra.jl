@@ -6,6 +6,20 @@
 
 TableAlgebra.jl 在 Julia 中提供 R dplyr 风格的表格管道。用 `@dplyr` 直接处理原生 `DataFrame`，不用转换表格式，也能在筛选、变换和汇总中调用 Julia 函数，无需注册。
 
+## 16 项查询实测
+
+相对 R dplyr，TableAlgebra.jl 的首次执行加速比为 **3.17×（16/16 项更快）**，预热后稳定执行为 **5.85×（16/16 项更快）**。
+
+稳定执行时，相对 DataFramesMeta.jl 的加速比为 **1.93×（14/16 项更快）**，相对 TidierData.jl 为 **2.12×（15/16 项更快）**。加速比按任务计算耗时中位数之比（对照实现 ÷ TableAlgebra.jl），再取几何平均。
+
+![六种实现的首次与稳定执行耗时中位数。纵轴为毫秒，对数刻度，越低越快；紫色大点为 TableAlgebra.jl。](paper/Figures/Figure2_TableAlgebra_speedup.svg)
+
+测试使用 Apple M5 Max，单线程。虚线左侧是 11 项单动词查询（各 10 万行），右侧是 5 项工作流（输入规模各异）。灰色的 TidyPolars 是可调用 Rust 的 Julia 接口，绿色齿轮表示独立的 Rust 实现 dplyr-rs。
+
+R 和 Julia 的首次执行从解析查询计至返回结果，包含 Julia 的宏展开和即时编译，不含进程启动、包加载和数据准备。dplyr-rs 预先编译，从构建查询计划计至返回结果。稳定执行在同一进程中预热后重复计时。最近一轮只复测了 TableAlgebra.jl，其余实现沿用既有记录。见[统计口径与复现步骤](paper/README.md#文件与统计口径)。
+
+TableAlgebra.jl 预编译通用表操作，不缓存查询结果。自定义函数首次处理新的列类型时仍可能即时编译，见[首次执行与预编译](docs/JULIA_FIRST_CALL.md)。
+
 ## 快速上手
 
 比较各站高流量观测的极差：筛出流量大于 15 的记录，按站点汇总，只返回站点和流量极差。
@@ -33,21 +47,6 @@ using Pkg
 Pkg.add(url="https://github.com/CUG-hydro/DataFrames.jl", rev="01c5dc42642ccd1596f03a8ae02c65d3c59f4b63")
 Pkg.add(url="https://github.com/kongdd/TableAlgebra.jl.git")
 ```
-
-## 首次查询：与 R dplyr 的历史实测
-
-在这组历史基准中，TableAlgebra **首次执行有 15/16 项快于 R dplyr**。其中 11 项单动词查询使用 10 万行输入，5 项组合查询使用各自的数据规模。逐项计算耗时比 `R dplyr / TableAlgebra`，几何均值为首次 **2.86×**、稳定执行 **5.20×**。下表中的比值大于 1 表示 TableAlgebra 更快。
-
-| 查询 | R dplyr 首次（ms） | TableAlgebra 首次（ms） | 首次耗时比 |
-| :--- | ---: | ---: | ---: |
-| `mutate`：新增计算列 | 2.816 | 2.071 | 1.36× |
-| `arrange`：多列排序 | 4.635 | 1.353 | 3.43× |
-| `annual_peaks`：按年求峰值，再连接回原表 | 9.535 | 5.993 | 1.59× |
-| `species`：按物种汇总身高、筛选并排序（唯一首次落后项） | 6.935 | 7.242 | 0.96× |
-
-首次计时从解析查询到返回结果，包含宏展开和即时编译等查询开销，不含进程启动、加载包或准备数据。稳定执行在同一进程中预热后重复计时。数据取自本地生成的 `paper/data/queries.csv`；见[统计口径与复现入口](paper/README.md#文件与统计口径)。
-
-TableAlgebra 预编译通用表操作，而不缓存查询结果。自定义函数首次处理新的列类型时仍可能即时编译，见[首次执行与预编译](docs/JULIA_FIRST_CALL.md)。
 
 ## API 速查
 

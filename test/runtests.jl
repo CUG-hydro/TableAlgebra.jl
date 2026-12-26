@@ -269,3 +269,8 @@ include("nest.jl")
 include("testthat.jl")
 include("flood_divide.jl")
 include("flood_evaluation.jl")
+
+@testset "Hydrology exports" begin
+    @test flood_divide === TableAlgebra.flood_divide
+    @test flood_evaluate === TableAlgebra.flood_evaluate
+end

@@ -204,6 +204,10 @@ end
     @test out.y == [3, 4, 5] && out.z == [true, false, true]
     @test out.z isa BitVector
 
+    compare(d) = @dplyr d mutate(lt=isless.(x, y))
+    flags = (@inferred compare(DataFrame(x=1:3, y=3:-1:1))).lt
+    @test flags isa BitVector && flags == [true, false, false]
+
     # A callback may widen its result, or change a scalar reference mid-loop.
     widen(x) = x == 1 ? x : missing
     @test isequal((@dplyr df mutate(y=widen.(x))).y, widen.(df.x))

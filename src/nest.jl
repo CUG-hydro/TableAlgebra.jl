@@ -74,6 +74,42 @@ function nest_table(table, labels, specs, by_specs)
     regroup_like(out, table)
 end
 
+function padded_column(::Vector{T}, frames, ranges, j, n) where T
+    isconcretetype(Base.nonmissingtype(T)) || return nothing
+    out = Vector{Union{Missing,T}}(missing, n)
+    for (frame, rows) in zip(frames, ranges)
+        src = (frame::DataFrame)[!, j]::Vector{T}
+        length(src) == length(rows) && gatherable(src) || return nothing
+        copyto!(out, first(rows), src)
+    end
+    # Like map, infer Missing alone if no non-missing value was observed.
+    Missing <: T && all(ismissing, out) ? fill(missing, n) : out
+end
+
+function padded_frames(frames, ranges, n)
+    # Write straight to the final rows only for identical, plain schemas.
+    # DataFrames handles promotion, heterogeneous storage and metadata.
+    sample = first(frames)
+    sample isa DataFrame || return nothing
+    all(gatherable, eachcol(sample)) || return nothing
+    names = propertynames(sample)
+    for df in frames
+        df isa DataFrame || return nothing
+        isempty(metadatakeys(df)) && isempty(colmetadatakeys(df)) || return nothing
+        propertynames(df) == names || return nothing
+        for j in eachindex(names)
+            typeof(df[!, j]) === typeof(sample[!, j]) || return nothing
+        end
+    end
+    columns = AbstractVector[]
+    for (j, col) in enumerate(eachcol(sample))
+        values = padded_column(col, frames, ranges, j, n)
+        isnothing(values) && return nothing
+        push!(columns, values)
+    end
+    DataFrame(columns, names; copycols=false)
+end
+
 function unnest_table(table, specs, keep_empty::Bool, names_sep::Union{AbstractString,Nothing})
     df = plain_table(table)
     columns = selection_columns(df, specs)
@@ -82,38 +118,42 @@ function unnest_table(table, specs, keep_empty::Bool, names_sep::Union{AbstractS
 
     cells = df[!, col]
     frames = AbstractDataFrame[]
-    rows, inner_rows = Int[], Int[]
-    offset = 0
+    rows, ranges = Int[], UnitRange{Int}[]
+    ndata = 0
     for (i, cell) in enumerate(cells)
         if cell isa AbstractDataFrame
             push!(frames, cell)
             n = nrow(cell)
+            keep_empty && push!(ranges, (length(rows) + 1):(length(rows) + n))
         elseif ismissing(cell)
             n = 0
         else
             throw(ArgumentError("unnest requires table or missing cells in $col"))
         end
-        if keep_empty && iszero(n)
-            push!(rows, i)
-            push!(inner_rows, 0)
-        else
-            append!(rows, Iterators.repeated(i, n))
-            keep_empty && append!(inner_rows, (offset + 1):(offset + n))
-        end
-        offset += n
+        append!(rows, Iterators.repeated(i, max(n, Int(keep_empty))))
+        ndata += n
     end
 
-    inner = reduce(vcat, frames; cols=:union)
+    pad = keep_empty && length(rows) != ndata
+    direct = pad && ndata > 0 ? padded_frames(frames, ranges, length(rows)) : nothing
+    inner = isnothing(direct) ? reduce(vcat, frames; cols=:union) : direct
     if !isnothing(names_sep)
         rename!(name -> string(col, names_sep, name), inner)
     end
-    # Gather each inner column only when an empty cell needs a missing row.
-    if keep_empty && length(rows) != offset
-        padded = [map(i -> iszero(i) ? missing : values[i], inner_rows) for values in eachcol(inner)]
+    # Only the fallback needs a row index into the concatenated columns.
+    if pad && isnothing(direct)
+        inner_rows = zeros(Int, length(rows))
+        offset = 0
+        for range in ranges
+            copyto!(inner_rows, first(range), (offset + 1):(offset + length(range)))
+            offset += length(range)
+        end
+        padded = AbstractVector[map(i -> iszero(i) ? missing : values[i], inner_rows) for values in eachcol(inner)]
         inner = DataFrame(padded, propertynames(inner); copycols=false)
     end
     ids = setdiff(propertynames(df), columns)
     out = isempty(ids) ? inner : hcat(df[rows, ids], inner; copycols=false)
+    table isa AbstractDataFrame && return out
     regroup(out, setdiff(group_keys(table), columns), drop_policy(table))
 end
 

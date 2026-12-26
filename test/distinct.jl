@@ -52,12 +52,16 @@ Base.hash(::DistinctHashCollision, ::UInt) = UInt(0)
         @test isequal(out, df[rows, cols])
         @test all(out[!, k] !== df[!, k] for k in propertynames(out))
     end
+    @test_throws BoundsError TableAlgebra.gather_rows(DataFrame(), [1])
     @test isequal((@dplyr df distinct(label, id)), df[[1, 2, 4], [:label, :id]])
     for table in (view(df, [4, 2, 1], :), DataFrame(bits=trues(4)), DataFrame(x=view(df.id, 1:3); copycols=false))
         @test isequal(TableAlgebra.gather_rows(table, [3, 1]), table[[3, 1], :])
     end
     metadata!(df, "source", "note"; style=:note)
     colmetadata!(df, :label, "private", true)
+    out = TableAlgebra.gather_rows(df, [3, 1])
+    @test metadata(out, "source") == "note"
+    @test isempty(colmetadatakeys(out, :label))
     out = @dplyr df distinct(label)
     @test metadata(out, "source") == "note"
     @test isempty(colmetadatakeys(out, :label))

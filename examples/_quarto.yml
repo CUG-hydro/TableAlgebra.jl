@@ -1,0 +1,19 @@
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: 洪水识别与评估
+  navbar:
+    left:
+      - href: flood-divide.qmd
+        text: 洪水划分
+      - href: flood-evaluate.qmd
+        text: 洪水评估
+
+engine: julia
+execute:
+  error: false
+format:
+  html:
+    toc: true

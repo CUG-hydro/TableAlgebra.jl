@@ -1,0 +1,43 @@
+---
+title: 洪水事件划分
+---
+
+`flood_divide` 根据实测流量识别事件，返回事件时序和事件信息。下面的数据包含两场间隔数日的洪水，代码与输出均可复现。
+
+## 加载函数
+
+加载数据框、时间及水文函数：
+
+```{julia}
+using DataFrames, Dates, TableAlgebra
+```
+
+## 输入
+
+输入 `df::AbstractDataFrame` 至少包含按时间升序排列的 `time::Date` 或 `DateTime`、实测流量 `Q_obs::Real`（m³/s）。可选的 `P` 为时段降水量；存在时，事件累计降水量不超过 1 的事件会被剔除。
+
+```{julia}
+time = [DateTime(2024, 1, day, hour) for (day, hour) in
+        ((1, 0), (1, 1), (1, 2), (1, 3), (5, 0), (5, 1), (5, 2), (5, 3))]
+df = DataFrame(; time,
+    Q_obs=[0.0, 120, 140, 0, 0, 150, 180, 0],
+    Q_sim=[0.0, 110, 145, 5, 0, 160, 170, 5],
+    P=[0.0, 2, 0, 0, 0, 2, 0, 0])
+df
+```
+
+## 划分结果
+
+`site::AbstractString` 用于查找站点配置；没有配置时，默认起报阈值为 15 m³/s、洪峰阈值为 100 m³/s。`extend::Integer` 是事件两端的延伸小时数，默认为 3。函数返回 `(data, info_events)`：前者为事件时序，后者为事件起止时间及统计信息。
+
+```{julia}
+data, info_events = flood_divide(df, "example"; extend=1)
+@assert nrow(data) == 8 && nrow(info_events) == 2
+info_events
+```
+
+```{julia}
+data
+```
+
+事件信息可直接传给[洪水评估](flood-evaluate.qmd)。若未识别到事件，返回的表为空。

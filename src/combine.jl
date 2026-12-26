@@ -175,9 +175,6 @@ end
 @noinline gather_column(col::Vector, rows::Vector{Int}) = col[rows]
 @noinline gather_column(col::Vector, ::Colon) = copy(col)
 
-# Keep DataFrames' whole-row indexing out of each caller.
-@noinline gather_rows(df, rows::Vector{Int}, ::Colon) = df[rows, :]
-
 # Let DataFrames handle custom storage, metadata and parallel column copies.
 function gather_rows(df, rows, cols=:)
     df isa DataFrame && isempty(metadatakeys(df)) && isempty(colmetadatakeys(df)) ||
@@ -185,6 +182,7 @@ function gather_rows(df, rows, cols=:)
     # DataFrames can copy columns in parallel starting at 100,000 selected rows.
     Threads.nthreads() > 1 && length(rows) >= 100_000 && return df[rows, cols]
     names = cols isa Colon ? propertynames(df) : cols
+    cols isa Colon && isempty(names) && return df[rows, cols]
     columns = AbstractVector[df[!, name] for name in names]
     for col in columns
         col isa Vector{<:Union{Missing,Bool,Base.BitInteger,Base.IEEEFloat,String,Date,DateTime}} ||

@@ -91,11 +91,11 @@ python3 bench/scripts/workflows.py --case inventory --reps 5
 | 目录 | 内容 |
 |---|---|
 | `code/` | Julia、Rust、R 示例，正确性核验与实验驱动。驱动在临时目录生成输入，不向源码目录写数据。 |
-| [`Figure2_TableAlgebra_speedup.svg`](Figures/Figure2_TableAlgebra_speedup.svg) | 图 4（也是 README 主图），沿用[四方历史对照](../bench/README.md#表操作10-万行四种执行方式对照)的 16 项任务，加入 DataFramesMeta.jl 后独立复测五种方式。 |
+| [`Figure2_TableAlgebra_speedup.svg`](Figures/Figure2_TableAlgebra_speedup.svg) | README 主图。首次与稳定执行各 16 项查询，每项六种实现，共 192 个数据点。紫色大点表示 TableAlgebra.jl。 |
 | `data/queries.csv`（本地生成） | 11 项单动词与 5 项工作流的复测结果。列前缀 `R dplyr`、`DataFramesMeta.jl`、`TidierData.jl`、`TidyPolars`（Rust 后端）和 `TableAlgebra.jl`（纯 Julia）分别对应五种方式；`first`、`warm` 为毫秒，`rss_mib` 为 MiB。 |
 | `results/` | 论文补充实验的进程级记录。`packed_keys.csv` 为每对进程的批次中位数（µs），`session.csv` 为每步耗时（ms），`rust.csv` 为进程内中位数（ns）。 |
 
-当前日志与图 4 图例使用 `TidyPolars`（Rust 后端）和 `TableAlgebra.jl`（纯 Julia）；历史记录中的 `dplyr.jl` 是旧名。五种方式均沿用[历史对照的复现步骤](../bench/README.md#复现)。纯 Julia 进程在加载包前禁用原生库，查询使用 `julia_only=true`。DataFramesMeta.jl 使用其宏及 DataFrames.jl 的分组、连接、拼接和排序接口。单动词取 3 个新进程、稳定 21 次的中位数，工作流分别为 5 个进程、41 次。
+图中灰色的 `TidyPolars` 是可调用 Rust 的 Julia 接口，绿色齿轮表示独立的 Rust 实现 `dplyr-rs`，后者从 `results/queries_rs.csv` 按任务和阶段取耗时中位数。`TableAlgebra.jl` 使用纯 Julia 路径；历史记录中的 `dplyr.jl` 是旧名。五种方式均沿用[历史对照的复现步骤](../bench/README.md#复现)。纯 Julia 进程在加载包前禁用原生库，查询使用 `julia_only=true`。DataFramesMeta.jl 使用其宏及 DataFrames.jl 的分组、连接、拼接和排序接口。单动词取 3 个新进程、稳定 21 次的中位数，工作流分别为 5 个进程、41 次。
 
 使用原复现步骤创建的临时 `DPLYR_BENCH_PROJECT`，按下列命令复测。驱动逐项校验结果，再轮换五种方式的启动次序。`$out/data` 是原步骤准备的示例数据目录。
 
@@ -110,11 +110,17 @@ cp "$out/queries.csv" paper/data/queries.csv
 
 旧版日志中的 `TableAlgebra.jl` 曾指允许调用 Rust 的路径，不能直接与新版日志混用。只重测部分实现时，给 `bench/scripts/verbs.py` 和 `bench/scripts/workflows.py` 加 `--engine`（如 `--engine TidyPolars --engine TableAlgebra.jl`；可选 `R dplyr`、`TidierData.jl`、`DataFramesMeta.jl`、`TidyPolars`、`TableAlgebra.jl`），再用 `python3 paper/code/figure4.py --existing paper/data/queries.csv "$out/figure4-verbs.log" "$out/figure4-workflows.log" > "$out/queries.csv"` 合并未重测列。
 
-在仓库根目录运行 `Rscript --vanilla bench/Figures/plot_verbs.R` 从 `paper/data/queries.csv` 重绘图 4；加 `--figures` 生成含 dplyr-rs 的六方扩展图。上述命令在临时目录生成原始日志，并转换为 `paper/data/queries.csv`；正文和附录也读取同一份数据。图 2、图 6 等独立实验不随图 4 更新。
+在仓库根目录运行 `arf --vanilla -f bench/Figures/plot_verbs.R`，从 `paper/data/queries.csv` 和 `paper/results/queries_rs.csv` 重绘 README 主图。正文和附录的五组统计仍读取 `paper/data/queries.csv`，不并入独立 Rust 样本。
 
-### 含独立 Rust 路径的扩展图
+### 一键更新图件
 
-`Rscript --vanilla bench/Figures/plot_verbs.R --figures` 读取[已归档的 Rust 样本](results/queries_rs.csv)，输出 `paper/Figures/figures-queries.svg`，无需重新计时。复测沿用前述 16 项输入和采样次数，单线程逐项与 R dplyr 核对。Rust 可执行文件预先构建，构建时间不计入首次查询。
+```sh
+./paper/RunALL.sh
+```
+
+脚本设置 `PAPER_FIGURES=1`，用 `arf` 一次绘制 README 主图和相同的论文图 `paper/Figures/figures-queries.svg`，再用 Typst 编译 `paper/Figures.pdf`，不重新跑基准。需安装 `ggplot2`、`xml2`、`svglite`，并备好本地 CSV、`bench/assets/rust-logo.svg` 和 `paper/Figures/` 中的示意图。只有 README 主图纳入 Git。
+
+如需重新采集[独立 Rust 样本](results/queries_rs.csv)，沿用前述 16 项输入和采样次数，单线程逐项与 R dplyr 核对。Rust 可执行文件预先构建，构建时间不计入首次查询。
 
 ```bash
 out=$(mktemp -d)
@@ -122,7 +128,7 @@ cargo build --profile julia --example paper_queries
 target_dir=$(cargo metadata --no-deps --format-version=1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 python3 -B paper/code/dplyr_rs.py --queries-only "$target_dir/julia/examples/paper_queries" "$out/rust"
 cp "$out/rust/queries_rs.csv" paper/results/queries_rs.csv
-Rscript --vanilla bench/Figures/plot_verbs.R --figures
+./paper/RunALL.sh
 ```
 
 主基准使用各项时间比的几何平均，不能将补充实验并入 16 项总体加速比。`references.bib` 是参考文献库。使用 Typst 0.15.1 编译，中文字体为宋体和苹方：
