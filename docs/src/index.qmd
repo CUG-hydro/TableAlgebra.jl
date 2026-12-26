@@ -7,6 +7,12 @@ TableAlgebra.jl brings dplyr-style pipelines to Julia DataFrames. Filter rows, t
 - [Getting started](getting-started.qmd) walks through a complete analysis with runnable examples.
 - The [reference](reference/index.qmd) describes the verbs and helpers by task.
 
+## Performance
+
+Across 16 queries, TableAlgebra.jl was **3.17× faster than R dplyr on the first run** and **5.85× faster after warm-up** (geometric mean of per-query speedups). See the [benchmark methodology](https://github.com/CUG-hydro/TableAlgebra.jl/blob/main/paper/README.md) for details.
+
+![](Figure2_TableAlgebra_speedup.svg){fig-alt="Median first-run and warmed-up times for six implementations across 16 queries. Lower is faster; purple dots mark TableAlgebra.jl." width="100%"}
+
 ```{julia}
 #| echo: false
 #| output: asis

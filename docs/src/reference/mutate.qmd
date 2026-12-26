@@ -102,7 +102,9 @@ history[:, [:site, :reading_no, :flow_change_cms, :days_to_next, :rain_to_date_m
 The mean still uses the original sites within this call, even though the output has just one group (`"all"`).
 
 ```{julia}
-pooled = @dplyr measurements |> group_by(site) |> mutate(site = "all", site_mean = mean(flow_cms))
+pooled = @dplyr measurements |>
+    group_by(site) |>
+    mutate(site = "all", site_mean = mean(flow_cms))
 display((groups = length(pooled),))
 parent(pooled)[:, [:site, :flow_cms, :site_mean]]
 ```

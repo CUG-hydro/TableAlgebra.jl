@@ -85,7 +85,7 @@ format:
     toc: true
     toc-title: On this page
     sidebar: false
-    code-overflow: scroll
+    code-overflow: wrap
     grid:
       sidebar-width: 0px
       body-width: 800px

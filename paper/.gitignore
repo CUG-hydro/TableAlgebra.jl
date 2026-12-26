@@ -6,9 +6,12 @@
 !/references.bib
 !/Figures/
 /Figures/*
-!/Figures/Figure2_TableAlgebra_speedup.svg
-# !/Figures/figures-queries.svg
+# !/Figures/Figure2_TableAlgebra_speedup.svg
 # !/Figures/project-architecture.svg
+# !/Figures/plan-reuse.svg
+# !/Figures/filter-mask.svg
+# !/Figures/dense-groups.svg
+# !/Figures/shared-partition.svg
 # !/Figures/run-grouped-architecture.svg
 !/code/
 /code/*
@@ -16,8 +19,22 @@
 !/code/figure4.py
 !/data/
 /data/*
+# !/data/groups-head.csv
+# !/data/queries.csv
 !/results/
 /results/*
+# !/results/cache.csv
+# !/results/combinations.csv
+# !/results/combinations_ab.csv
+# !/results/combinations_rs.csv
+# !/results/combinations_stable.csv
+# !/results/package_cache.csv
+# !/results/package_load.csv
+# !/results/package_query.csv
+# !/results/queries_rs.csv
+# !/results/query_backends.csv
+# !/results/specialization.csv
+# !/results/specialization_pure.csv
 
 !/*.typ
 Paper.typ

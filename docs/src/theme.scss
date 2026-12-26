@@ -20,7 +20,7 @@ $input-border-radius: 0.3rem;
 $code-color: #30465a;
 $code-bg: #eff3f6;
 $code-block-bg: #f6f8fa;
-$code-block-bg-padding: 0.85rem;
+$code-block-bg-padding: 0.45rem;
 $table-border-color: $border-color;
 
 /*-- scss:rules --*/
@@ -196,7 +196,16 @@ main.content {
   }
 
   div.sourceCode {
+    margin-block: 0.5rem;
     border-color: $border-color;
+  }
+
+  pre {
+    line-height: 1.4;
+  }
+
+  pre.sourceCode code {
+    overflow-wrap: anywhere;
   }
 
   // Let code scroll inside callouts without widening their flex container.
@@ -205,7 +214,8 @@ main.content {
   }
 
   .cell-output pre {
-    padding: 0.65rem 0.85rem;
+    margin-bottom: 0.5rem;
+    padding: 0.15rem 0.45rem;
     border-left: 2px solid $border-color;
   }
 }
